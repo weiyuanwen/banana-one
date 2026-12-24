@@ -3,15 +3,15 @@
   "name": "Banana One – Webpage Editing Toolkit",
   "short_name": "Banana One",
   "version": "1.1.0",
-  "description": "Edit webpage text and Ads Manager display on sites you authorize. Changes stay local and are restored after reload.",
+  "description": "Sales and advertising tools for Facebook and Zalo: edit page text and Ads Manager display, and sync Messenger contacts to your CRM.",
   "permissions": [
     "activeTab",
     "scripting",
     "storage"
   ],
   "optional_host_permissions": [
-    "http://*/*",
-    "https://*/*"
+    "https://*.facebook.com/*",
+    "https://*.zalo.me/*"
   ],
   "icons": {
     "16": "icons/banana-16.png",

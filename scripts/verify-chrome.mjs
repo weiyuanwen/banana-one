@@ -2,20 +2,18 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, existsSync, rmSync, cpSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { execFileSync } from 'node:child_process';
 
 // Runs against a disposable Chrome profile and a local fixture.
 const chrome = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const profile = mkdtempSync(join(tmpdir(), 'banana-verify-'));
-const server = createServer((_, res) => res.end(`<!doctype html><meta charset="utf-8"><style>
+// Text-editing fixture page; served from the Facebook test origin because Banana One only runs on Facebook/Zalo.
+const textPage = `<!doctype html><meta charset="utf-8"><style>
   body { margin: 24px; font: 16px Arial, sans-serif; }
   .campaign-header { display: flex; align-items: center; width: 520px; height: 96px; border: 1px solid #c8cbd0; }
   #sample { display: flex; align-items: center; width: 100%; height: 100%; padding: 0 18px; text-align: left; font-size: 25px; font-weight: 700; }
-</style><div class="campaign-header"><span id="sample">Hành động</span></div>`));
-await new Promise((done) => server.listen(0, '127.0.0.1', done));
-const origin = `http://127.0.0.1:${server.address().port}`;
+</style><div class="campaign-header"><span id="sample">Hành động</span></div>`;
 const certDir = mkdtempSync(join(tmpdir(), 'banana-cert-'));
 execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=facebook.com',
   '-keyout', join(certDir, 'key.pem'), '-out', join(certDir, 'cert.pem')], { stdio: 'ignore' });
@@ -23,6 +21,7 @@ const labels = ['Chiến dịch', 'Kết quả', 'Chi phí trên mỗi kết qu�
 const values = ['Sample campaign', '12', '3', '100', '36', '200', '150'];
 const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')), cert: readFileSync(join(certDir, 'cert.pem')) }, (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  if (req.url.startsWith('/text')) return res.end(textPage);
   if (req.url.includes('virtual=1')) {
     const row = (items, role) => `<div role="${role}" style="display:flex;width:1050px;height:32px">${items.map((v) => `<span style="display:block;width:150px;height:30px">${v}</span>`).join('')}</div>`;
     res.end(`<!doctype html><div role="table">${row(labels, 'columnheader-row').replaceAll('<span ', '<span role="columnheader" ')}${row(values, 'presentation').replace('<div role="presentation"', '<div data-campaign-id="virtual" role="presentation"')}</div>`);
@@ -32,13 +31,14 @@ const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')
 });
 await new Promise((done) => adsServer.listen(0, '127.0.0.1', done));
 const adsOrigin = `https://facebook.com:${adsServer.address().port}`;
+const origin = adsOrigin;
 // Headless Chrome cannot accept the native permission prompt. Use an isolated
 // copy with only the fixture origin pregranted, while loading the real manifest
 // separately to check that it is accepted without any host access.
 const build = mkdtempSync(join(tmpdir(), 'banana-fixture-build-'));
 for (const entry of ['manifest.json', 'popup', 'core', 'modules', 'background', 'icons']) cpSync(resolve(entry), join(build, entry), { recursive: true });
 const manifest = JSON.parse(readFileSync(join(build, 'manifest.json'), 'utf8'));
-manifest.host_permissions = [origin + '/*', adsOrigin + '/*'];
+manifest.host_permissions = [adsOrigin + '/*'];
 writeFileSync(join(build, 'manifest.json'), JSON.stringify(manifest));
 const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--disable-background-networking',
   '--no-proxy-server', '--host-resolver-rules=MAP facebook.com 127.0.0.1', '--ignore-certificate-errors',
@@ -86,8 +86,8 @@ try {
   await call('Extensions.uninstall', { id: production.id });
   const { id } = await call('Extensions.loadUnpacked', { path: build });
   const popup = await page(`chrome-extension://${id}/popup/popup.html`);
-  const fixtureUrl = origin + '/?a=1&b=2';
-  const legacyPageKey = origin + '/?b=2&a=1';
+  const fixtureUrl = origin + '/text?a=1&b=2';
+  const legacyPageKey = origin + '/text?b=2&a=1';
   const fixture = await page(fixtureUrl);
   await new Promise((done) => setTimeout(done, 600));
   console.log('Popup title:', await evaluate(popup, 'document.title'));
@@ -107,6 +107,14 @@ try {
   })()`);
   if (!shell.unlocked || shell.tabs.length < 2 || shell.last.length !== 1 || shell.wrapped[0] !== 'basic-panel') throw Error('Popup shell failed: ' + JSON.stringify(shell));
   console.log('Popup shell: unlocked, tabs', shell.tabs.join(', '), '- arrow keys wrap');
+  const scope = await evaluate(popup, `['https://www.facebook.com/messages/t/', 'https://chat.zalo.me/', 'https://zalo.me/', 'https://example.com/', 'https://evilfacebook.com/', 'http://www.facebook.com/']
+    .map((url) => !!BananaSites.siteForUrl(url))`);
+  if (JSON.stringify(scope) !== '[true,true,true,false,false,false]') throw Error('Site scope is not Facebook/Zalo only: ' + JSON.stringify(scope));
+  console.log('Site scope: Facebook and Zalo only');
+  const legacy = await evaluate(popup, `chrome.storage.local.set({[BananaSites.KEY]: ['https://example.com']})
+    .then(() => BananaSites.reconcile()).then(() => BananaSites.list())`);
+  if (legacy.length) throw Error('Legacy non-Facebook site kept: ' + JSON.stringify(legacy));
+  console.log('Legacy authorised sites outside Facebook/Zalo are removed');
   console.log('Initially registered scripts:', (await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).length);
   console.log('Fixture permission pregranted:', await evaluate(popup, `chrome.permissions.contains({origins:[${JSON.stringify(origin + '/*')}]})`));
   const tabs = await evaluate(popup, 'chrome.tabs.query({})');
@@ -136,7 +144,7 @@ try {
   if ((await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).length) throw Error('Revoked script remains registered');
   const ads = await page(adsOrigin + '/adsmanager/manage/campaigns?act=fixture');
   await new Promise((done) => setTimeout(done, 500));
-  const adsTab = (await evaluate(popup, 'chrome.tabs.query({})')).find((item) => item.url?.startsWith(adsOrigin));
+  const adsTab = (await evaluate(popup, 'chrome.tabs.query({})')).find((item) => item.url?.startsWith(adsOrigin + '/adsmanager/'));
   if (!adsTab) throw Error('Ads fixture not found');
   const activated = await evaluate(popup, `chrome.runtime.sendMessage({type:'ACTIVATE_SITE',tabId:${adsTab.id}})`);
   if (!activated?.ok) throw Error('Ads site activation failed');
@@ -167,7 +175,6 @@ try {
 } finally {
   socket?.close();
   browser.kill();
-  server.close();
   adsServer.close();
   browser.on('exit', () => rmSync(profile, { recursive: true, force: true }));
   rmSync(build, { recursive: true, force: true });
