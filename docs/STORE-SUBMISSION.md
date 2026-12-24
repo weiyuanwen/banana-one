@@ -2,9 +2,9 @@
 
 ## Store listing
 
-**Name** Banana One – Webpage Text Editor
+**Name** Banana One – Webpage Editing Toolkit
 
-Keep the name and description limited to features in the submitted build. Chrome Web Store requires a single purpose and rejects listings that describe missing features. Rename to "Banana One – All-in-One Browser Toolkit" only when the CRM and Connect modules ship in this extension and the single-purpose statement is updated.
+Keep the description limited to features in the submitted build. Chrome Web Store requires a single purpose and rejects listings that describe missing features.
 
 **Summary** Edit text displayed on websites and restore your local changes after reload.
 
