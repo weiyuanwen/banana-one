@@ -92,6 +92,9 @@
   }
 
   const BATCH_SIZE = 100;
+  // IDs already saved by an unfinished full scan, so the next full scan skips them instead of re-sending thousands.
+  // Cleared when a full scan reaches the end of the list.
+  const PROGRESS_KEY = "banana.messenger.scanProgress";
   let stopRequested = false;
   let currentScan = null;
 
@@ -104,6 +107,10 @@
     const contacts = new Map();
     const saved = new Set();
     const totals = { created: 0, updated: 0 };
+    const full = !maxContacts;
+    const stored = full ? (await chrome.storage.local.get(PROGRESS_KEY))[PROGRESS_KEY] : null;
+    const known = new Set(stored?.account === accountName ? stored.ids : []);
+    let skipped = 0;
     stopRequested = false;
 
     // Save every BATCH_SIZE new conversations through the background worker (the page's CORS blocks direct API calls),
@@ -118,6 +125,7 @@
         batch.forEach((contact) => saved.add(contact.conversation_id));
         totals.created += result.created || 0;
         totals.updated += result.updated || 0;
+        if (full) await chrome.storage.local.set({ [PROGRESS_KEY]: { account: accountName, ids: [...saved] } });
       }
       return saved.size - before;
     }
@@ -133,7 +141,7 @@
       }
     }
     const progress = () => chrome.runtime.sendMessage({ type: "MESSENGER_SCAN_PROGRESS", count: contacts.size, saved: saved.size }).catch(() => {});
-    const summary = (extra) => ({ count: contacts.size, saved: saved.size, ...totals, accountName, ...extra });
+    const summary = (extra) => ({ count: contacts.size, saved: saved.size, skipped, ...totals, accountName, ...extra });
 
     scroller.scrollTop = 0;
     await wait(250);
@@ -145,6 +153,14 @@
       while (!stopRequested) {
         collect(grid, contacts);
         if (maxContacts && contacts.size >= maxContacts) break;
+        // Saved by the previous unfinished scan: count as saved and hide, without sending them again.
+        const before = skipped;
+        for (const id of contacts.keys()) if (known.has(id) && !saved.has(id)) { saved.add(id); skipped++; }
+        if (skipped > before) {
+          hideSaved();
+          progress();
+          continue;
+        }
         // After each saved batch of BATCH_SIZE: hide those rows, then keep scrolling.
         if (await flush(false)) {
           hideSaved();
@@ -178,6 +194,7 @@
       collect(grid, contacts);
       await flush(true);
       progress();
+      if (full && !stopRequested) await chrome.storage.local.remove(PROGRESS_KEY);
     } catch (error) {
       return summary({ ok: false, error: error.message || "sync-failed" });
     } finally {
@@ -215,7 +232,12 @@
       return;
     }
     if (message.type === "SCAN_MESSENGER") {
-      // A newer scan (e.g. manual after the automatic one on page load) stops the running one, which still saves its batches.
+      // The automatic scan (Messenger reloaded or changed URL) never interrupts a running scan; a manual scan stops a
+      // running one, which still saves its batches.
+      if (currentScan && message.auto) {
+        sendResponse({ ok: false, error: "scan-running" });
+        return;
+      }
       if (currentScan) stopRequested = true;
       const previous = currentScan || Promise.resolve();
       const run = previous.catch(() => {}).then(() => scan(message.accountName, message.maxContacts || 0));

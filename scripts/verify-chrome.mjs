@@ -280,6 +280,28 @@ try {
     || popupFollowed !== 'Sửa chữ trên trang') throw Error('Dashboard language failed: ' + JSON.stringify({ dashboardLang, popupFollowed }));
   console.log('Language: dashboard opened in English; switching it to VI also switched the popup');
   console.log('Messenger dashboard: CRM list rendered');
+
+  // A full scan resumes an interrupted one (skips the IDs it already saved), and the automatic top-100 scan that
+  // fires when Messenger reloads must not stop it.
+  await evaluate(popup, `chrome.storage.local.set({ 'banana.messenger.scanProgress': { account: 'Test Shop', ids: ['111'] } })`);
+  const postsBefore = crmRequests.filter((item) => item.method === 'POST').length;
+  // The fixture scan waits ~18 s at the list end, longer than one CDP call allows: keep the result in a global and poll.
+  await evaluate(popup, `(globalThis.fullScan = null, chrome.tabs.sendMessage(${messengerTab.id},{type:'SCAN_MESSENGER',accountName:'Test Shop'}).then((r) => { globalThis.fullScan = r; }), true)`);
+  await new Promise((done) => setTimeout(done, 800));
+  const autoDuring = await evaluate(popup, `Promise.race([chrome.tabs.sendMessage(${messengerTab.id},{type:'SCAN_MESSENGER',accountName:'Test Shop',maxContacts:100,auto:true}),
+    new Promise((done) => setTimeout(() => done('waited behind the full scan'), 3000))])`);
+  let resumed = null;
+  for (let tries = 0; !resumed && tries < 60; tries++) {
+    await new Promise((done) => setTimeout(done, 1000));
+    resumed = await evaluate(popup, 'globalThis.fullScan');
+  }
+  const resumePosts = crmRequests.filter((item) => item.method === 'POST').slice(postsBefore).flatMap((item) => item.body.contacts.map((contact) => contact.conversation_id));
+  const progressLeft = await evaluate(popup, `chrome.storage.local.get('banana.messenger.scanProgress')`);
+  if (autoDuring?.error !== 'scan-running' || !resumed?.ok || resumed.stopped || resumed.skipped !== 1 || resumePosts.join() !== '222'
+    || progressLeft['banana.messenger.scanProgress']) {
+    throw Error('Messenger resume failed: ' + JSON.stringify({ autoDuring, resumed, resumePosts, progressLeft }));
+  }
+  console.log('Messenger: full scan resumed (skipped 1 saved), auto scan did not stop it, progress cleared at the end');
 } finally {
   socket?.close();
   browser.kill();

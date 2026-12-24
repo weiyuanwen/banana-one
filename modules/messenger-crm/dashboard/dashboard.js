@@ -210,11 +210,8 @@ async function scanAndSync() {
     // Hidden tabs get throttled timers and no rendering, so Messenger stops loading rows; show it while scanning.
     const dashboardTab = await chrome.tabs.getCurrent();
     await chrome.tabs.update(tab.id, { active: true });
-    // ponytail: 30-minute safety cap; batches are saved as the scan goes, so stopping loses nothing saved.
-    const timer = setTimeout(stopScan, 1800000);
     const result = await chrome.tabs.sendMessage(tab.id, { type: "SCAN_MESSENGER", accountName })
       .catch(() => ({ ok: false, error: "no-connection" }));
-    clearTimeout(timer);
     if (dashboardTab) await chrome.tabs.update(dashboardTab.id, { active: true }).catch(() => {});
     if (!result || !result.ok) {
       const errors = {
@@ -228,7 +225,8 @@ async function scanAndSync() {
       throw new Error(result && result.saved ? t("crm.err.savedBeforeStop", { reason, n: result.saved }) : reason);
     }
     if (!result.count) { status(t("crm.noConversations"), "error"); return; }
-    const note = t(result.stopped ? "crm.stoppedNote" : "crm.finishedNote");
+    const note = t(result.stopped ? "crm.stoppedNote" : "crm.finishedNote")
+      + (result.skipped ? " " + t("crm.resumedNote", { n: result.skipped }) : "");
     status(t("crm.done", { saved: result.saved, created: result.created, updated: result.updated, note }), "success");
     setConnection("crm.connected");
     await loadContacts(1);

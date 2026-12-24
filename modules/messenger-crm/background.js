@@ -27,7 +27,7 @@
       const settings = await BananaMessengerSettings.get();
       if (!BananaMessengerSettings.isComplete(settings) || !await BananaSites.contains(BananaSites.siteForUrl(tabUrl))) return;
       await new Promise((resolve) => setTimeout(resolve, 1300));
-      const result = await chrome.tabs.sendMessage(tabId, { type: "SCAN_MESSENGER", accountName: settings.accountName, maxContacts: 100 });
+      const result = await chrome.tabs.sendMessage(tabId, { type: "SCAN_MESSENGER", accountName: settings.accountName, maxContacts: 100, auto: true });
       if (result?.saved) chrome.runtime.sendMessage({ type: "MESSENGER_AUTO_SYNC_COMPLETE", saved: result.saved }).catch(() => {});
     } catch {
       // Keep background scanning quiet; the dashboard offers a visible manual scan.

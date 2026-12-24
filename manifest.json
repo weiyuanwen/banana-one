@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Banana One – Facebook & Zalo Business Toolkit",
   "short_name": "Banana One",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Sales and advertising tools for Facebook and Zalo: edit page text and Ads Manager display, and sync Messenger contacts to your CRM.",
   "permissions": [
     "activeTab",
