@@ -1,0 +1,159 @@
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, existsSync, rmSync, cpSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import { execFileSync } from 'node:child_process';
+
+// Runs against a disposable Chrome profile and a local fixture.
+const chrome = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const profile = mkdtempSync(join(tmpdir(), 'banana-verify-'));
+const server = createServer((_, res) => res.end(`<!doctype html><meta charset="utf-8"><style>
+  body { margin: 24px; font: 16px Arial, sans-serif; }
+  .campaign-header { display: flex; align-items: center; width: 520px; height: 96px; border: 1px solid #c8cbd0; }
+  #sample { display: flex; align-items: center; width: 100%; height: 100%; padding: 0 18px; text-align: left; font-size: 25px; font-weight: 700; }
+</style><div class="campaign-header"><span id="sample">Hành động</span></div>`));
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const certDir = mkdtempSync(join(tmpdir(), 'banana-cert-'));
+execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=facebook.com',
+  '-keyout', join(certDir, 'key.pem'), '-out', join(certDir, 'cert.pem')], { stdio: 'ignore' });
+const labels = ['Chiến dịch', 'Kết quả', 'Chi phí trên mỗi kết quả', 'Ngân sách', 'Số tiền đã chi tiêu', 'Lượt hiển thị', 'Người tiếp cận'];
+const values = ['Sample campaign', '12', '3', '100', '36', '200', '150'];
+const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')), cert: readFileSync(join(certDir, 'cert.pem')) }, (req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  if (req.url.includes('virtual=1')) {
+    const row = (items, role) => `<div role="${role}" style="display:flex;width:1050px;height:32px">${items.map((v) => `<span style="display:block;width:150px;height:30px">${v}</span>`).join('')}</div>`;
+    res.end(`<!doctype html><div role="table">${row(labels, 'columnheader-row').replaceAll('<span ', '<span role="columnheader" ')}${row(values, 'presentation').replace('<div role="presentation"', '<div data-campaign-id="virtual" role="presentation"')}</div>`);
+    return;
+  }
+  res.end(`<!doctype html><div role="grid"><div role="row">${labels.map((v) => `<span role="columnheader">${v}</span>`).join('')}</div><div role="row" data-campaign-id="sample">${values.map((v) => `<span role="gridcell">${v}</span>`).join('')}</div></div>`);
+});
+await new Promise((done) => adsServer.listen(0, '127.0.0.1', done));
+const adsOrigin = `https://facebook.com:${adsServer.address().port}`;
+// Headless Chrome cannot accept the native permission prompt. Use an isolated
+// copy with only the fixture origin pregranted, while loading the real manifest
+// separately to check that it is accepted without any host access.
+const build = mkdtempSync(join(tmpdir(), 'banana-fixture-build-'));
+for (const entry of ['manifest.json', 'popup', 'storage', 'content', 'background', 'icons']) cpSync(resolve(entry), join(build, entry), { recursive: true });
+const manifest = JSON.parse(readFileSync(join(build, 'manifest.json'), 'utf8'));
+manifest.host_permissions = [origin + '/*', adsOrigin + '/*'];
+writeFileSync(join(build, 'manifest.json'), JSON.stringify(manifest));
+const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--disable-background-networking',
+  '--no-proxy-server', '--host-resolver-rules=MAP facebook.com 127.0.0.1', '--ignore-certificate-errors',
+  '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+let socket;
+try {
+  const portFile = join(profile, 'DevToolsActivePort');
+  for (let i = 0; i < 60 && !existsSync(portFile); i++) await new Promise((done) => setTimeout(done, 200));
+  const port = readFileSync(portFile, 'utf8').split('\n')[0];
+  const info = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  socket = new WebSocket(info.webSocketDebuggerUrl);
+  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
+  let sequence = 0;
+  function call(method, params = {}, sessionId) {
+    return new Promise((done, fail) => {
+      const id = ++sequence;
+      const listener = (event) => {
+        const response = JSON.parse(event.data);
+        if (response.id !== id) return;
+        clearTimeout(timer);
+        socket.removeEventListener('message', listener);
+        response.error ? fail(Error(response.error.message)) : done(response.result);
+      };
+      const timer = setTimeout(() => { socket.removeEventListener('message', listener); fail(Error(`Timeout: ${method}`)); }, 8000);
+      socket.addEventListener('message', listener);
+      socket.send(JSON.stringify({ id, method, params, sessionId }));
+    });
+  }
+  async function page(url) {
+    const target = await call('Target.createTarget', { url });
+    return (await call('Target.attachToTarget', { targetId: target.targetId, flatten: true })).sessionId;
+  }
+  async function evaluate(session, expression) {
+    const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, session);
+    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+    return result.result.value;
+  }
+  const production = await call('Extensions.loadUnpacked', { path: resolve('.') });
+  console.log('Production manifest loaded:', !!production.id);
+  const productionPopup = await page(`chrome-extension://${production.id}/popup/popup.html`);
+  await new Promise((done) => setTimeout(done, 300));
+  if (await evaluate(productionPopup, `chrome.permissions.contains({origins:[${JSON.stringify(origin + '/*')}]})`)) throw Error('Production unexpectedly has host access');
+  if ((await evaluate(productionPopup, 'chrome.scripting.getRegisteredContentScripts()')).length) throw Error('Production registered scripts without consent');
+  console.log('Production starts without host access or registered scripts');
+  await call('Extensions.uninstall', { id: production.id });
+  const { id } = await call('Extensions.loadUnpacked', { path: build });
+  const popup = await page(`chrome-extension://${id}/popup/popup.html`);
+  const fixtureUrl = origin + '/?a=1&b=2';
+  const legacyPageKey = origin + '/?b=2&a=1';
+  const fixture = await page(fixtureUrl);
+  await new Promise((done) => setTimeout(done, 600));
+  console.log('Popup title:', await evaluate(popup, 'document.title'));
+  console.log('Initially registered scripts:', (await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).length);
+  console.log('Fixture permission pregranted:', await evaluate(popup, `chrome.permissions.contains({origins:[${JSON.stringify(origin + '/*')}]})`));
+  const tabs = await evaluate(popup, 'chrome.tabs.query({})');
+  console.log('Fixture URL visible:', tabs.some((item) => item.url === fixtureUrl));
+  const tab = tabs.find((item) => item.url === fixtureUrl);
+  if (!tab) throw Error('Fixture tab not found after granting permission');
+  const activation = await evaluate(popup, `chrome.runtime.sendMessage({type:'ACTIVATE_SITE',tabId:${tab.id}})`);
+  if (!activation?.ok) throw Error('Site activation failed');
+  console.log('Site activated; ping:', await evaluate(popup, `chrome.tabs.sendMessage(${tab.id},{type:'BANANA_PING'})`));
+  if ((await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).length !== 1) throw Error('Expected one site registration');
+  await evaluate(popup, `chrome.storage.local.set({'tamplebanana.rules.v1':[{id:'verify',pageKey:${JSON.stringify(legacyPageKey)},selector:'#sample',originalText:'Hành động',text:'Hành động abc',tagName:'span'}]})`);
+  await call('Page.reload', {}, fixture);
+  await new Promise((done) => setTimeout(done, 800));
+  const value = await evaluate(fixture, `({ original: document.querySelector('#sample').textContent, display: document.querySelector('#sample').getAttribute('data-banana-value') })`);
+  if (value.original !== 'Hành động' || value.display !== 'Hành động abc') throw Error('Reload did not restore the display overlay');
+  if (process.env.BANANA_SCREENSHOT_PATH) {
+    const image = await call('Page.captureScreenshot', { format: 'png' }, fixture);
+    writeFileSync(process.env.BANANA_SCREENSHOT_PATH, Buffer.from(image.data, 'base64'));
+  }
+  console.log('Reload restored “Hành động abc” without changing source text');
+  await evaluate(popup, 'BananaSites.revoke(BananaSites.siteForUrl(' + JSON.stringify(origin) + '), false)');
+  await call('Page.reload', {}, fixture);
+  await new Promise((done) => setTimeout(done, 600));
+  const original = await evaluate(fixture, 'document.querySelector("#sample").textContent');
+  if (original !== 'Hành động') throw Error('Revoked site still modified');
+  console.log('Revocation restored original on reload:', original);
+  if ((await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).length) throw Error('Revoked script remains registered');
+  const ads = await page(adsOrigin + '/adsmanager/manage/campaigns?act=fixture');
+  await new Promise((done) => setTimeout(done, 500));
+  const adsTab = (await evaluate(popup, 'chrome.tabs.query({})')).find((item) => item.url?.startsWith(adsOrigin));
+  if (!adsTab) throw Error('Ads fixture not found');
+  const activated = await evaluate(popup, `chrome.runtime.sendMessage({type:'ACTIVATE_SITE',tabId:${adsTab.id}})`);
+  if (!activated?.ok) throw Error('Ads site activation failed');
+  const scan = await evaluate(popup, `chrome.tabs.sendMessage(${adsTab.id},{type:'SCAN_FB_ADS_CAMPAIGNS'})`);
+  if (!scan?.ok || scan.detectedColumns.length !== 7 || scan.campaigns[0]?.values.amountSpent !== '36') throw Error('Ads scan failed');
+  const campaign = scan.campaigns[0];
+  const override = { key: campaign.key, accountId: campaign.accountId, originalCampaignName: campaign.originalCampaignName,
+    originalValues: campaign.originalValues, values: { ...campaign.values, amountSpent: '99' } };
+  await evaluate(popup, `TampleAdsStorage.save(${JSON.stringify(override)})`);
+  const applied = await evaluate(popup, `chrome.tabs.sendMessage(${adsTab.id},${JSON.stringify({ type: 'APPLY_FB_ADS_OVERRIDE', override })})`);
+  if (!applied?.ok) throw Error('Ads apply failed');
+  const display = await evaluate(ads, `({ amount: document.querySelectorAll('[role=gridcell]')[4].textContent, notice: !!document.querySelector('[data-tamplebanana-root="ads-indicator"]') })`);
+  if (display.amount !== '99' || display.notice) throw Error('Local edit or unexpected status notice');
+  await call('Page.reload', {}, ads);
+  await new Promise((done) => setTimeout(done, 800));
+  if (await evaluate(ads, `document.querySelectorAll('[role=gridcell]')[4].textContent`) !== '99') throw Error('Ads reload failed');
+  await evaluate(popup, `TampleAdsStorage.remove(${JSON.stringify(override.key)})`);
+  const reset = await evaluate(popup, `chrome.tabs.sendMessage(${adsTab.id},${JSON.stringify({ type: 'RESET_FB_ADS_OVERRIDE', key: override.key, originalValues: override.originalValues })})`);
+  if (!reset?.ok || await evaluate(ads, `document.querySelectorAll('[role=gridcell]')[4].textContent`) !== '36') throw Error('Ads reset failed');
+  console.log('Ads fixture: seven fields scanned; apply, reload and reset verified with no status notice');
+  const virtual = await page(adsOrigin + '/adsmanager/manage/campaigns?act=virtual&virtual=1');
+  await new Promise((done) => setTimeout(done, 500));
+  const virtualTab = (await evaluate(popup, 'chrome.tabs.query({})')).find((item) => item.url?.includes('virtual=1'));
+  if (!virtualTab) throw Error('Virtual fixture missing');
+  const virtualScan = await evaluate(popup, `chrome.tabs.sendMessage(${virtualTab.id},{type:'SCAN_FB_ADS_CAMPAIGNS'})`);
+  if (!virtualScan?.ok || virtualScan.campaigns[0]?.values.amountSpent !== '36') throw Error('Virtual Ads scan failed');
+  console.log('Virtual Ads grid: spend column scanned');
+} finally {
+  socket?.close();
+  browser.kill();
+  server.close();
+  adsServer.close();
+  browser.on('exit', () => rmSync(profile, { recursive: true, force: true }));
+  rmSync(build, { recursive: true, force: true });
+  rmSync(certDir, { recursive: true, force: true });
+}

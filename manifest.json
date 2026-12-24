@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "Banana One – Webpage Text Editor",
+  "short_name": "Banana One",
+  "version": "1.1.0",
+  "description": "Edit webpage text and Ads Manager display on sites you authorize. Changes stay local and are restored after reload.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "icons": {
+    "16": "icons/banana-16.png",
+    "32": "icons/banana-32.png",
+    "48": "icons/banana-48.png",
+    "128": "icons/banana-128.png"
+  },
+  "action": {
+    "default_title": "Banana One",
+    "default_icon": {
+      "16": "icons/banana-16.png",
+      "32": "icons/banana-32.png"
+    },
+    "default_popup": "popup/popup.html"
+  },
+  "commands": {
+    "edit-text": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+E",
+        "mac": "MacCtrl+Shift+E"
+      },
+      "description": "Select webpage text to edit"
+    }
+  },
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/banana-48.png"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
+    }
+  ]
+}

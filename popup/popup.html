@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Banana One</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <header class="brand">
+        <img class="brand-mark" src="../icons/banana-one.svg" alt="">
+        <div>
+          <h1>Banana One</h1>
+          <p class="brand-note">One extension. Endless possibilities.</p>
+        </div>
+      </header>
+      <section id="unlock-panel" class="unlock-panel" aria-labelledby="unlock-title">
+        <h2 id="unlock-title">Mở khóa extension</h2>
+        <p>Nhập mật khẩu để sử dụng các tab.</p>
+        <form id="unlock-form">
+          <label for="unlock-password">Mật khẩu</label>
+          <input id="unlock-password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+          <button id="unlock-submit" type="submit">Mở khóa</button>
+        </form>
+        <p id="unlock-error" role="status" aria-live="polite"></p>
+      </section>
+      <nav class="tabs" role="tablist" aria-label="Extension sections">
+        <button id="basic-tab" class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="basic-panel">Cơ bản</button>
+        <button id="ads-tab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="ads-panel">FB Ads</button>
+      </nav>
+      <section class="site-access" aria-labelledby="site-access-title">
+        <h2 id="site-access-title">Quyền website</h2>
+        <p id="site-access-status" role="status" aria-live="polite">Đang xác định trang hiện tại…</p>
+        <button id="site-access-button" class="secondary-button" type="button" disabled>Cho phép website</button>
+      </section>
+      <section id="basic-panel" class="tab-panel" role="tabpanel" aria-labelledby="basic-tab">
+        <section class="page-context" aria-label="Current page">
+          <span class="context-dot" aria-hidden="true"></span>
+          <span id="page-name">Current page</span>
+          <span id="rule-count" class="rule-count"></span>
+        </section>
+        <button id="edit"><span>Edit page text</span><kbd>Ctrl ⇧ E</kbd></button>
+        <p id="status" role="status" aria-live="polite"></p>
+        <div class="section-heading">
+          <h2>Saved edits</h2>
+          <span id="saved-count">0</span>
+        </div>
+        <ul id="rules"></ul>
+        <p id="empty">No saved edits on this page yet.</p>
+      </section>
+      <section id="ads-panel" class="tab-panel ads-panel" role="tabpanel" aria-labelledby="ads-tab" hidden>
+        <div class="ads-heading">
+          <div>
+            <h2>Chiến dịch</h2>
+            <p>Đọc từ bảng Ads Manager đang mở</p>
+          </div>
+          <div class="ads-heading-actions">
+            <button id="expand-ads-table" class="secondary-button" type="button" aria-controls="ads-table-scroll" aria-expanded="false">Mở rộng bảng</button>
+            <button id="scan-campaigns" class="secondary-button" type="button">Quét lại</button>
+          </div>
+        </div>
+        <p class="ads-local-note">Chỉ thay đổi phần hiển thị trên trình duyệt này. Số liệu, ngân sách và chiến dịch trên Meta không thay đổi.</p>
+        <p id="ads-status" role="status" aria-live="polite"></p>
+        <div id="ads-table-scroll" class="ads-table-scroll" hidden>
+          <table class="ads-table">
+            <thead>
+              <tr>
+                <th scope="col">Chiến dịch</th>
+                <th scope="col">Kết quả</th>
+                <th scope="col">Chi phí trên mỗi kết quả</th>
+                <th scope="col">Ngân sách</th>
+                <th scope="col">Số tiền đã chi tiêu</th>
+                <th scope="col">Lượt hiển thị</th>
+                <th scope="col">Người tiếp cận</th>
+                <th scope="col">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="campaign-rows"></tbody>
+          </table>
+        </div>
+        <p id="ads-empty">Mở trang Campaigns trong Ads Manager, rồi nhấn “Quét lại”. Chỉ các dòng hiện được tải trong bảng mới xuất hiện.</p>
+      </section>
+      <footer class="privacy-link"><a href="https://gist.github.com/weiyuanwen/feb18d68a5affc5397aa0278d831c6c3" target="_blank" rel="noopener noreferrer">Chính sách quyền riêng tư</a></footer>
+    </main>
+    <script src="../storage/rules.js"></script>
+    <script src="../storage/ads-overrides.js"></script>
+    <script src="../storage/site-access.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

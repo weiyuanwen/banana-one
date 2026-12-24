@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-13T10:00:00+07:00",
+  "title": "Design System: tamplebanana",
+  "extensions": {
+    "colorMeta": {
+      "ink": { "role": "neutral", "displayName": "Deep Ink" },
+      "muted-ink": { "role": "neutral", "displayName": "Quiet Ink" },
+      "paper": { "role": "neutral", "displayName": "Warm Paper" },
+      "panel": { "role": "neutral", "displayName": "Clean Panel" },
+      "line": { "role": "neutral", "displayName": "Soft Line" },
+      "saffron": { "role": "primary", "displayName": "Ripe Saffron" },
+      "saffron-hover": { "role": "primary", "displayName": "Deep Saffron" },
+      "saffron-wash": { "role": "primary", "displayName": "Saffron Wash" },
+      "leaf": { "role": "secondary", "displayName": "Leaf Green" },
+      "error": { "role": "error", "displayName": "Error Clay" },
+      "focus": { "role": "focus", "displayName": "Focus Blue" }
+    },
+    "shadows": [
+      { "name": "editor-float", "value": "0 12px 34px #24251f2b", "purpose": "Lift the in-page editor above the host webpage." }
+    ],
+    "motion": [
+      { "name": "control-feedback", "value": "120ms ease", "purpose": "Quick hover and press feedback on primary action." }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Primary Edit Action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Starts the text picker on the current page.",
+      "html": "<button class=\"edit-action\"><span>Edit page text</span><kbd>Ctrl ⇧ E</kbd></button>",
+      "css": ".edit-action{display:flex;width:100%;min-height:44px;align-items:center;justify-content:space-between;padding:0 13px;border:0;border-radius:10px;background:#d98a12;color:#211a0c;font-weight:700}.edit-action:focus-visible{outline:3px solid #245b88;outline-offset:2px}"
+    },
+    {
+      "name": "Saved Text Editor",
+      "kind": "input",
+      "description": "Edits one locally saved replacement.",
+      "html": "<textarea aria-label=\"Saved text\"></textarea>",
+      "css": "textarea{width:100%;min-height:58px;padding:8px 9px;border:1px solid #e3e1d7;border-radius:7px;background:#fffefa;color:#24251f;font:inherit}textarea:focus-visible{outline:3px solid #245b88;outline-offset:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Citrus stationery for live work.",
+    "overview": "Warm paper, focused ink, and ripe saffron make the compact extension feel product-owned while staying calm beside busy advertising interfaces. Current-site context personalizes each opening.",
+    "keyCharacteristics": ["Warm paper surfaces", "One confident saffron action", "Site-aware context"],
+    "rules": [
+      { "name": "One Saffron Action", "body": "Reserve saturated saffron for the main action and Apply controls.", "section": "colors" }
+    ],
+    "dos": ["Show the active hostname and saved-edit count.", "Keep text controls keyboard accessible."],
+    "donts": ["Do not invent commercial claims or customer proof.", "Do not use decorative gradients or emoji as icons."]
+  }
+}
