@@ -17,6 +17,10 @@
     {
       id: "fb-ads",
       content: ["modules/fb-ads/storage/ads-overrides.js", "modules/fb-ads/content/campaign-scanner.js"]
+    },
+    {
+      id: "messenger-crm",
+      content: ["modules/messenger-crm/content/scanner.js"]
     }
   ];
 

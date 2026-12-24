@@ -74,7 +74,7 @@ siteAccessButton.addEventListener("click", async () => {
 
 const ACCESS_CODE_SALT = "BananaWebpageTextEditor-local-passcode-v1:";
 const ACCESS_CODE_DIGEST = "6904195e82fee0ce9ab656cd1db9a54288580c58a48a0bbfa1a33d62475a81fc";
-const ACCESS_SESSION_KEY = "tamplebanana.access.expiresAt";
+const ACCESS_SESSION_KEY = BananaAccess.KEY;
 const ACCESS_SESSION_DURATION_MS = 30 * 60 * 1000;
 let accessTimeout;
 

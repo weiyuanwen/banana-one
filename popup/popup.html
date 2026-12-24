@@ -28,6 +28,7 @@
       <nav class="tabs" role="tablist" aria-label="Extension sections">
         <button id="basic-tab" class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="basic-panel">Cơ bản</button>
         <button id="ads-tab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="ads-panel">FB Ads</button>
+        <button id="messenger-tab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="messenger-panel">Messenger CRM</button>
       </nav>
       <section class="site-access" aria-labelledby="site-access-title">
         <h2 id="site-access-title">Quyền website</h2>
@@ -81,14 +82,28 @@
         </div>
         <p id="ads-empty">Mở trang Campaigns trong Ads Manager, rồi nhấn “Quét lại”. Chỉ các dòng hiện được tải trong bảng mới xuất hiện.</p>
       </section>
+      <section id="messenger-panel" class="tab-panel messenger-panel" data-site-independent role="tabpanel" aria-labelledby="messenger-tab" hidden>
+        <div class="ads-heading">
+          <div>
+            <h2>Messenger CRM</h2>
+            <p>Lưu danh sách khách đã nhắn tin vào CRM của bạn</p>
+          </div>
+        </div>
+        <p id="messenger-status" role="status" aria-live="polite"></p>
+        <button id="open-messenger-dashboard" class="secondary-button" type="button">Mở Messenger CRM</button>
+        <p class="ads-local-note">Chỉ gửi tên khách, Messenger ID, link hội thoại và mốc tin nhắn cuối tới backend bạn cấu hình. Không đọc nội dung tin nhắn.</p>
+      </section>
       <footer class="privacy-link"><a href="https://gist.github.com/weiyuanwen/feb18d68a5affc5397aa0278d831c6c3" target="_blank" rel="noopener noreferrer">Chính sách quyền riêng tư</a></footer>
     </main>
     <script src="../core/modules.js"></script>
     <script src="../core/site-access.js"></script>
+    <script src="../core/access-session.js"></script>
     <script src="../modules/text-editor/storage/rules.js"></script>
     <script src="../modules/fb-ads/storage/ads-overrides.js"></script>
     <script src="popup.js"></script>
     <script src="../modules/text-editor/popup-panel.js"></script>
     <script src="../modules/fb-ads/popup-panel.js"></script>
+    <script src="../modules/messenger-crm/services/settings.js"></script>
+    <script src="../modules/messenger-crm/popup-panel.js"></script>
   </body>
 </html>

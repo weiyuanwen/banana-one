@@ -1,0 +1,237 @@
+(() => {
+  // Loaded on every authorised Facebook page but inert until the popup, dashboard or background sends SCAN_MESSENGER.
+  if (globalThis.__bananaMessengerScannerInstalled) return;
+  globalThis.__bananaMessengerScannerInstalled = true;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function visible(element) {
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+  }
+
+  function accountMatches(expectedName) {
+    const normalize = (value) => String(value || "").normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase("vi");
+    const expected = normalize(expectedName);
+    if (!expected) return false;
+    // Facebook no longer renders the acting profile's name in the DOM; it only ships it in CurrentUserInitialData JSON.
+    for (const script of document.querySelectorAll('script[type="application/json"]')) {
+      const match = script.textContent.match(/"CurrentUserInitialData",\[\],(\{[^{}]*\})/);
+      if (!match) continue;
+      try { if (normalize(JSON.parse(match[1]).NAME) === expected) return true; } catch {}
+    }
+    const labels = [...document.querySelectorAll('span[dir="auto"],[aria-label],[title]')];
+    return labels.some((element) => visible(element) && [element.textContent, element.getAttribute("aria-label"), element.getAttribute("title")]
+      .some((value) => normalize(value) === expected));
+  }
+
+  function findConversationGrid() {
+    return [...document.querySelectorAll('[role="grid"]')]
+      .find((element) => /đoạn chat|chats|conversations/i.test(element.getAttribute("aria-label") || ""));
+  }
+
+  function scrollable(element) {
+    return element.scrollHeight > element.clientHeight + 24 && /auto|scroll|overlay/.test(getComputedStyle(element).overflowY);
+  }
+
+  function scrollContainer(grid) {
+    // Messenger (12/2026) puts the scrolling element inside the grid; older layouts had it on an ancestor.
+    const inner = [...grid.querySelectorAll("div")].find(scrollable);
+    if (inner) return inner;
+    let current = grid;
+    while (current && current !== document.body) {
+      const style = getComputedStyle(current);
+      if (current.scrollHeight > current.clientHeight + 24 && /auto|scroll|overlay/.test(style.overflowY)) return current;
+      current = current.parentElement;
+    }
+    return grid;
+  }
+
+  function nameFromRow(anchor, row) {
+    const ariaLabel = [...row.querySelectorAll("[aria-label]")]
+      .map((element) => element.getAttribute("aria-label") || "")
+      .find((value) => /^(Lựa chọn khác cho|More options for|Options for)\s+/i.test(value));
+    if (ariaLabel) return ariaLabel.replace(/^(Lựa chọn khác cho|More options for|Options for)\s+/i, "").trim();
+    return [...anchor.querySelectorAll('span[dir="auto"]')]
+      .map((element) => element.textContent.trim())
+      .find((value) => value && !/^(Bạn:|You:|Sent:|Đã gửi:)/i.test(value) && value !== "·") || "";
+  }
+
+  // Messenger shows the last message time as a relative label (abbr aria-label "5 tuần trước"); turn it into an
+  // approximate timestamp counted back from the scan time. Unknown formats give null (the raw label is still saved).
+  const UNIT_MS = { phút: 6e4, giờ: 36e5, ngày: 864e5, tuần: 6048e5, tháng: 2592e6, năm: 31536e6,
+    m: 6e4, min: 6e4, mins: 6e4, minute: 6e4, minutes: 6e4, h: 36e5, hr: 36e5, hrs: 36e5, hour: 36e5, hours: 36e5,
+    d: 864e5, day: 864e5, days: 864e5, w: 6048e5, wk: 6048e5, wks: 6048e5, week: 6048e5, weeks: 6048e5,
+    mo: 2592e6, month: 2592e6, months: 2592e6, y: 31536e6, yr: 31536e6, yrs: 31536e6, year: 31536e6, years: 31536e6 };
+  function relativeTime(label, now) {
+    const text = String(label || "").normalize("NFC").trim().toLocaleLowerCase("vi");
+    if (/^(vừa xong|just now|now)$/.test(text)) return new Date(now).toISOString();
+    const match = text.match(/^(\d+)\s*([a-zà-ỹ]+)/u);
+    const unit = match && UNIT_MS[match[2]];
+    return unit ? new Date(now - Number(match[1]) * unit).toISOString() : null;
+  }
+
+  function collect(grid, contacts) {
+    const now = Date.now();
+    for (const anchor of grid.querySelectorAll('a[href^="/messages/t/"]')) {
+      const match = anchor.getAttribute("href").match(/^\/messages\/t\/(\d+)\/?$/);
+      if (!match) continue;
+      const row = anchor.closest('[role="row"]') || anchor.closest('[role="gridcell"]') || anchor.parentElement;
+      const name = nameFromRow(anchor, row);
+      if (!name) continue;
+      const id = match[1];
+      const label = (row.querySelector("abbr[aria-label]")?.getAttribute("aria-label") || "").trim().slice(0, 50);
+      contacts.set(id, {
+        conversation_id: id,
+        contact_name: name,
+        conversation_url: new URL("/messages/t/" + id, location.origin).href,
+        last_message_at: relativeTime(label, now),
+        last_message_label: label || null
+      });
+    }
+  }
+
+  const BATCH_SIZE = 100;
+  let stopRequested = false;
+  let currentScan = null;
+
+  // maxContacts limits a scan to the newest conversations (used by the automatic scan); 0 scans the whole inbox.
+  async function scan(accountName, maxContacts = 0) {
+    if (!accountName || !accountMatches(accountName)) return { ok: false, error: "account-mismatch" };
+    const grid = findConversationGrid();
+    if (!grid) return { ok: false, error: "conversation-list-not-found" };
+    const scroller = scrollContainer(grid);
+    const contacts = new Map();
+    const saved = new Set();
+    const totals = { created: 0, updated: 0 };
+    stopRequested = false;
+
+    // Save every BATCH_SIZE new conversations through the background worker (the page's CORS blocks direct API calls),
+    // so an interrupted scan keeps what it already found.
+    async function flush(all) {
+      const before = saved.size;
+      const unsaved = [...contacts.values()].filter((contact) => !saved.has(contact.conversation_id));
+      for (let index = 0; index + (all ? 1 : BATCH_SIZE) <= unsaved.length; index += BATCH_SIZE) {
+        const batch = unsaved.slice(index, index + BATCH_SIZE);
+        const result = await chrome.runtime.sendMessage({ type: "MESSENGER_SYNC_BATCH", accountName, contacts: batch });
+        if (!result || !result.ok) throw new Error((result && result.error) || "sync-failed");
+        batch.forEach((contact) => saved.add(contact.conversation_id));
+        totals.created += result.created || 0;
+        totals.updated += result.updated || 0;
+      }
+      return saved.size - before;
+    }
+    // Saved rows are hidden (not removed: Messenger is a React app) so the list stays short; they come back at the end.
+    const hiddenRows = [];
+    function hideSaved() {
+      for (const anchor of grid.querySelectorAll('a[href^="/messages/t/"]')) {
+        const match = anchor.getAttribute("href").match(/^\/messages\/t\/(\d+)\/?$/);
+        const row = anchor.closest('[role="row"]');
+        if (!match || !row || !saved.has(match[1]) || row.style.display === "none") continue;
+        row.style.display = "none";
+        hiddenRows.push(row);
+      }
+    }
+    const progress = () => chrome.runtime.sendMessage({ type: "MESSENGER_SCAN_PROGRESS", count: contacts.size, saved: saved.size }).catch(() => {});
+    const summary = (extra) => ({ count: contacts.size, saved: saved.size, ...totals, accountName, ...extra });
+
+    scroller.scrollTop = 0;
+    await wait(250);
+    let idleRounds = 0;
+    let lastCount = -1;
+    let lastHeight = -1;
+    try {
+      // No step cap: the loop ends at the bottom of the list, on Stop, or when maxContacts is reached.
+      while (!stopRequested) {
+        collect(grid, contacts);
+        if (maxContacts && contacts.size >= maxContacts) break;
+        // After each saved batch of BATCH_SIZE: hide those rows, then keep scrolling.
+        if (await flush(false)) {
+          hideSaved();
+          continue;
+        }
+        progress();
+        const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        if (scroller.scrollTop >= maxTop - 2) {
+          // At the bottom Messenger fetches the next page over the network, which slows down deep in a big inbox.
+          // Only give up after ~20 s with no new conversation and no list growth.
+          idleRounds = contacts.size === lastCount && scroller.scrollHeight === lastHeight ? idleRounds + 1 : 0;
+          lastCount = contacts.size;
+          lastHeight = scroller.scrollHeight;
+          if (idleRounds >= 12) break;
+          if (idleRounds % 3 === 2) {
+            // Nudge: hidden rows can collapse the list so it no longer scrolls and Messenger never asks for more.
+            // Show them again, scroll up a bit and back down so its loader fires; they get re-hidden after the next batch.
+            hiddenRows.forEach((row) => { row.style.display = ""; });
+            scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight - 800);
+            await wait(300);
+            scroller.scrollTop = scroller.scrollHeight;
+            scroller.dispatchEvent(new Event("scroll"));
+          }
+          await wait(1500);
+          continue;
+        }
+        idleRounds = 0;
+        scroller.scrollTop = Math.min(maxTop, scroller.scrollTop + Math.max(280, Math.floor(scroller.clientHeight * 0.72)));
+        await wait(140);
+      }
+      collect(grid, contacts);
+      await flush(true);
+      progress();
+    } catch (error) {
+      return summary({ ok: false, error: error.message || "sync-failed" });
+    } finally {
+      hiddenRows.forEach((row) => { row.style.display = ""; });
+    }
+    return summary({ ok: true, stopped: stopRequested, limited: Boolean(maxContacts) && contacts.size >= maxContacts });
+  }
+
+  async function sendMessage(messageText, conversationId) {
+    const text = String(messageText || "").trim();
+    if (!text) return { ok: false, error: "empty-message" };
+    if (conversationId && location.pathname.replace(/\/$/, "") !== "/messages/t/" + conversationId) {
+      return { ok: false, error: "conversation-mismatch" };
+    }
+    const editors = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible);
+    const composer = editors.find((element) => /nhắn tin|message|reply/i.test(element.getAttribute("aria-label") || "")) || editors.at(-1);
+    if (!composer) return { ok: false, error: "composer-not-found" };
+    composer.focus();
+    composer.textContent = "";
+    document.execCommand("insertText", false, text);
+    composer.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    if (composer.innerText.trim() !== text) return { ok: false, error: "message-entry-failed" };
+    await wait(120);
+    const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(visible);
+    const send = buttons.find((element) => /^(gửi|send)$/i.test((element.getAttribute("aria-label") || element.innerText || "").trim()));
+    if (!send) return { ok: false, error: "send-button-not-found" };
+    send.click();
+    return { ok: true };
+  }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!["SCAN_MESSENGER", "STOP_MESSENGER_SCAN", "SEND_MESSENGER_MESSAGE"].includes(message.type)) return;
+    if (!BananaSiteAccess.isAllowed()) {
+      sendResponse({ ok: false, error: "site-permission-required" });
+      return;
+    }
+    if (message.type === "SCAN_MESSENGER") {
+      // A newer scan (e.g. manual after the automatic one on page load) stops the running one, which still saves its batches.
+      if (currentScan) stopRequested = true;
+      const previous = currentScan || Promise.resolve();
+      const run = previous.catch(() => {}).then(() => scan(message.accountName, message.maxContacts || 0));
+      currentScan = run;
+      run.catch(() => {}).then(() => { if (currentScan === run) currentScan = null; });
+      run.then(sendResponse).catch(() => sendResponse({ ok: false, error: "scan-failed" }));
+      return true;
+    }
+    if (message.type === "STOP_MESSENGER_SCAN") {
+      stopRequested = true;
+      sendResponse({ ok: true });
+      return;
+    }
+    if (message.type === "SEND_MESSENGER_MESSAGE") {
+      sendMessage(message.text, message.conversationId).then(sendResponse).catch(() => sendResponse({ ok: false, error: "send-failed" }));
+      return true;
+    }
+  });
+})();

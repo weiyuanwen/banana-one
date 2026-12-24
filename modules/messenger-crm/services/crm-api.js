@@ -1,0 +1,34 @@
+(() => {
+  // Client for the business's CRM backend. Called from extension pages and the service worker, which reach it
+  // through CORS (the backend must allow chrome-extension:// origins), so no host permission is needed.
+  // Errors are thrown as short codes: not-configured, api-network, api-<status>.
+  async function request(settings, path, options = {}) {
+    if (!settings.apiBase || !settings.token) throw new Error("not-configured");
+    let response;
+    try {
+      response = await fetch(settings.apiBase + path, {
+        ...options,
+        headers: { Accept: "application/json", Authorization: "Bearer " + settings.token, ...options.headers }
+      });
+    } catch {
+      throw new Error("api-network");
+    }
+    if (!response.ok) throw new Error("api-" + response.status);
+    return response.json();
+  }
+
+  function syncBatch(settings, accountName, contacts) {
+    return request(settings, "/messenger/contacts/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ facebook_account_name: accountName, contacts })
+    });
+  }
+
+  function listContacts(settings, { page = 1, perPage = 20 } = {}) {
+    const query = new URLSearchParams({ facebook_account_name: settings.accountName, page: String(page), per_page: String(perPage) });
+    return request(settings, "/messenger/contacts?" + query);
+  }
+
+  globalThis.BananaCrmApi = { syncBatch, listContacts };
+})();

@@ -57,7 +57,10 @@ main { padding: 18px; }
 body:not(.is-unlocked) .tabs,
 body:not(.is-unlocked) .site-access,
 body:not(.is-unlocked) .tab-panel { display: none !important; }
-body:not(.site-authorized) .tab-panel { display: none !important; }
+/* Panels that act on the current page need its site authorised; data-site-independent panels (Messenger CRM) do not. */
+body:not(.site-authorized) .tab-panel:not([data-site-independent]) { display: none !important; }
+.messenger-panel { display: grid; gap: 10px; }
+.messenger-panel[hidden] { display: none; }
 .site-access { display: grid; gap: 6px; margin-bottom: 12px; padding: 10px; border: 1px solid var(--line); background: var(--panel); }
 .site-access p { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: 12px; }
 .site-access button { justify-self: start; }

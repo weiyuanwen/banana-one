@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, existsSync, rmSync, cpSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { execFileSync } from 'node:child_process';
 
@@ -22,6 +23,7 @@ const values = ['Sample campaign', '12', '3', '100', '36', '200', '150'];
 const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')), cert: readFileSync(join(certDir, 'cert.pem')) }, (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (req.url.startsWith('/text')) return res.end(textPage);
+  if (req.url.startsWith('/messages/')) return res.end(messengerPage);
   if (req.url.includes('virtual=1')) {
     const row = (items, role) => `<div role="${role}" style="display:flex;width:1050px;height:32px">${items.map((v) => `<span style="display:block;width:150px;height:30px">${v}</span>`).join('')}</div>`;
     res.end(`<!doctype html><div role="table">${row(labels, 'columnheader-row').replaceAll('<span ', '<span role="columnheader" ')}${row(values, 'presentation').replace('<div role="presentation"', '<div data-campaign-id="virtual" role="presentation"')}</div>`);
@@ -31,6 +33,30 @@ const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')
 });
 await new Promise((done) => adsServer.listen(0, '127.0.0.1', done));
 const adsOrigin = `https://facebook.com:${adsServer.address().port}`;
+// Messenger fixture: acting profile in CurrentUserInitialData, a "Đoạn chat" grid with two conversations and
+// relative last-message labels; plus a fake CRM API that answers CORS like the real backend.
+const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/${id}"><span dir="auto">${name}</span></a>`
+  + `<div aria-label="Lựa chọn khác cho ${name}"></div><abbr aria-label="${label}"><span>${label}</span></abbr></div>`;
+const messengerPage = `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"Test Shop","USER_ID":"1"}]}</script>`
+  + `<div role="grid" aria-label="Đoạn chat"><div>${messengerRow('111', 'Khách A', '5 tuần trước')}${messengerRow('222', 'Khách B', '2 giờ trước')}</div></div>`;
+const crmRequests = [];
+const crmServer = createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, accept');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
+  res.setHeader('Content-Type', 'application/json');
+  if (req.method === 'OPTIONS') { res.statusCode = 204; return res.end(); }
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; });
+  req.on('end', () => {
+    crmRequests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body: body ? JSON.parse(body) : null });
+    if (req.method === 'POST') return res.end(JSON.stringify({ created: JSON.parse(body).contacts.length, updated: 0 }));
+    const saved = crmRequests.filter((item) => item.method === 'POST').flatMap((item) => item.body.contacts);
+    res.end(JSON.stringify({ data: saved.map((contact) => ({ ...contact, phone: null, customer_name: null })), current_page: 1, last_page: 1, total: saved.length }));
+  });
+});
+await new Promise((done) => crmServer.listen(0, '127.0.0.1', done));
+const crmApi = `http://127.0.0.1:${crmServer.address().port}/api`;
 const origin = adsOrigin;
 // Headless Chrome cannot accept the native permission prompt. Use an isolated
 // copy with only the fixture origin pregranted, while loading the real manifest
@@ -172,10 +198,48 @@ try {
   const virtualScan = await evaluate(popup, `chrome.tabs.sendMessage(${virtualTab.id},{type:'SCAN_FB_ADS_CAMPAIGNS'})`);
   if (!virtualScan?.ok || virtualScan.campaigns[0]?.values.amountSpent !== '36') throw Error('Virtual Ads scan failed');
   console.log('Virtual Ads grid: spend column scanned');
+
+  const messenger = await page(adsOrigin + '/messages/t/');
+  await new Promise((done) => setTimeout(done, 600));
+  const messengerTab = (await evaluate(popup, 'chrome.tabs.query({})')).find((item) => item.url?.startsWith(adsOrigin + '/messages/'));
+  if (!messengerTab) throw Error('Messenger fixture missing');
+  await evaluate(popup, `chrome.runtime.sendMessage({type:'ACTIVATE_SITE',tabId:${messengerTab.id}})`);
+  await evaluate(popup, `BananaMessengerSettings.save({ accountName: 'Test Shop', apiBase: ${JSON.stringify(crmApi + '/')}, token: 'verify-token' })`);
+  const mismatch = await evaluate(popup, `chrome.tabs.sendMessage(${messengerTab.id},{type:'SCAN_MESSENGER',accountName:'Another Shop'})`);
+  if (mismatch?.error !== 'account-mismatch') throw Error('Messenger profile check failed: ' + JSON.stringify(mismatch));
+  const messengerScan = await evaluate(popup, `chrome.tabs.sendMessage(${messengerTab.id},{type:'SCAN_MESSENGER',accountName:'Test Shop',maxContacts:2})`);
+  const posted = crmRequests.find((item) => item.method === 'POST');
+  const first = posted?.body.contacts.find((contact) => contact.conversation_id === '111');
+  if (!messengerScan?.ok || messengerScan.saved !== 2 || posted.authorization !== 'Bearer verify-token' || posted.url !== '/api/messenger/contacts/sync'
+    || posted.body.facebook_account_name !== 'Test Shop' || first?.contact_name !== 'Khách A' || first.last_message_label !== '5 tuần trước'
+    || Math.abs(Date.now() - 35 * 864e5 - Date.parse(first.last_message_at)) > 60000) {
+    throw Error('Messenger sync failed: ' + JSON.stringify({ messengerScan, posted }));
+  }
+  console.log('Messenger: profile checked, 2 conversations synced to the CRM with last-message time');
+  await call('Page.reload', {}, popup);
+  await new Promise((done) => setTimeout(done, 600));
+  const messengerPanel = await evaluate(popup, `(() => { document.querySelector('#messenger-tab').click();
+    const panel = document.querySelector('#messenger-panel');
+    return { visible: getComputedStyle(panel).display !== 'none', status: document.querySelector('#messenger-status').textContent }; })()`);
+  await new Promise((done) => setTimeout(done, 200));
+  const messengerStatus = await evaluate(popup, `document.querySelector('#messenger-status').textContent`);
+  if (!messengerPanel.visible || !messengerStatus.includes('Test Shop')) throw Error('Messenger popup tab failed: ' + JSON.stringify({ messengerPanel, messengerStatus }));
+  console.log('Messenger popup tab visible on any page:', messengerStatus);
+  const dashboard = await page(`chrome-extension://${id}/modules/messenger-crm/dashboard/dashboard.html`);
+  await new Promise((done) => setTimeout(done, 800));
+  const table = await evaluate(dashboard, `({ rows: document.querySelectorAll('#contacts-body tr:not(.empty)').length, total: document.querySelector('#contact-count').textContent,
+    last: document.querySelector('#contacts-body tr td:nth-child(4)')?.title })`);
+  if (table.rows !== 2 || table.total !== '2' || !table.last?.includes('tuần')) throw Error('Messenger dashboard failed: ' + JSON.stringify(table));
+  await evaluate(dashboard, `chrome.storage.session.remove(BananaAccess.KEY)`);
+  await call('Page.reload', {}, dashboard);
+  await new Promise((done) => setTimeout(done, 500));
+  if (!await evaluate(dashboard, `document.body.classList.contains('is-locked') && document.querySelectorAll('#contacts-body tr:not(.empty)').length === 0`)) throw Error('Dashboard ignored the popup lock');
+  console.log('Messenger dashboard: CRM list rendered when unlocked, hidden when locked');
 } finally {
   socket?.close();
   browser.kill();
   adsServer.close();
+  crmServer.close();
   browser.on('exit', () => rmSync(profile, { recursive: true, force: true }));
   rmSync(build, { recursive: true, force: true });
   rmSync(certDir, { recursive: true, force: true });

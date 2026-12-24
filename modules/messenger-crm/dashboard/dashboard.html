@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Messenger CRM · Banana One</title>
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Banana One Messenger CRM">
+      <img class="brand-mark" src="../../../icons/banana-one.svg" alt="">
+      <span><strong>Banana One</strong><small>MESSENGER CRM</small></span>
+    </a>
+    <div class="connection" id="connection-state"><span class="dot"></span><span>Chưa kết nối</span></div>
+  </header>
+  <section class="locked-note" role="status">Mở popup Banana One và nhập mật khẩu để dùng Messenger CRM, rồi tải lại trang này.</section>
+  <main>
+    <section class="hero">
+      <div><p class="eyebrow">KHÁCH HÀNG FACEBOOK</p><h1>Messenger contacts</h1><p class="subhead">Quét danh sách hội thoại đang tải, loại trùng theo Messenger ID và đồng bộ vào CRM.</p></div>
+      <div class="hero-count"><span id="contact-count">0</span><small>hội thoại</small></div>
+    </section>
+    <nav class="tabs" role="tablist" aria-label="Các chức năng">
+      <button class="tab active" id="scan-tab" role="tab" aria-selected="true" aria-controls="scan-panel">Danh sách Messenger</button>
+      <button class="tab" id="settings-tab" role="tab" aria-selected="false" aria-controls="settings-panel">Cài đặt kết nối</button>
+    </nav>
+    <section class="panel" id="scan-panel" role="tabpanel" aria-labelledby="scan-tab">
+      <div class="scan-controls">
+        <label class="field account-field"><span>Tên profile Facebook cần xác nhận</span><input id="account-name" placeholder="Tên hiển thị của trang/profile đang mở Messenger" autocomplete="off"></label>
+        <button class="button primary" id="scan-button"><span class="spark">✳</span> Quét và đồng bộ</button>
+        <button class="button secondary" id="stop-button" hidden>■ Dừng quét</button>
+      </div>
+      <p class="hint">Chỉ thu tên khách, ID và link hội thoại. Không lưu nội dung tin nhắn. Quá trình quét sẽ cuộn danh sách hội thoại trên Messenger.</p>
+      <div class="progress" id="scan-progress" hidden><span class="spinner"></span><span id="progress-text">Đang kiểm tra profile…</span></div>
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Khách Messenger</th><th>Messenger ID</th><th>Điện thoại</th><th title="Ước tính từ nhãn thời gian Messenger lúc quét">Tin nhắn cuối</th><th>Hội thoại</th><th class="message-col">Tin nhắn</th><th></th></tr></thead>
+          <tbody id="contacts-body"><tr class="empty"><td colspan="7">Đang tải danh sách từ CRM…</td></tr></tbody>
+        </table>
+      </div>
+      <nav class="pager" id="pager" aria-label="Phân trang" hidden>
+        <button class="button secondary" id="prev-page">‹ Trang trước</button>
+        <span id="page-info">Trang 1 / 1</span>
+        <button class="button secondary" id="next-page">Trang sau ›</button>
+      </nav>
+    </section>
+    <section class="panel settings-panel" id="settings-panel" role="tabpanel" aria-labelledby="settings-tab" hidden>
+      <div class="settings-card">
+        <div class="section-heading"><span class="step">01</span><div><h2>API CRM</h2><p>Địa chỉ backend nhận dữ liệu Messenger.</p></div></div>
+        <label class="field"><span>Địa chỉ API backend</span><input id="api-base" placeholder="https://api.ten-mien-cua-ban.vn/api" autocomplete="url"></label>
+        <label class="field"><span>API token</span><input id="api-token" type="password" placeholder="Nhập token do quản trị backend cấp" autocomplete="off"></label>
+        <button class="button secondary" id="save-settings">Lưu cấu hình</button>
+        <p class="hint">Token được lưu trong Chrome Storage cục bộ của profile này. Backend cần cấu hình cùng token trong biến MESSENGER_SYNC_TOKEN và cho phép CORS từ origin chrome-extension://.</p>
+      </div>
+    </section>
+    <footer>Banana One <span>•</span> Sau lần quét đầu tiên, extension tự đồng bộ 100 hội thoại mới nhất mỗi khi Messenger mở.</footer>
+  </main>
+  <script src="../../../core/modules.js"></script>
+  <script src="../../../core/site-access.js"></script>
+  <script src="../../../core/access-session.js"></script>
+  <script src="../services/settings.js"></script>
+  <script src="../services/crm-api.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

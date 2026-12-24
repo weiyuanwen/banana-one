@@ -16,7 +16,8 @@ try {
       filter: (source) => !source.includes('/.') && (!/\.[^/]+$/.test(source) || /\.(js|html|css|json)$/.test(source)) });
   }
   mkdirSync(join(payload, 'icons'));
-  for (const icon of Object.values(manifest.icons)) cpSync(join(root, icon), join(payload, icon));
+  // The popup and the Messenger dashboard show the SVG logo, which is not one of the manifest icons.
+  for (const icon of [...Object.values(manifest.icons), 'icons/banana-one.svg']) cpSync(join(root, icon), join(payload, icon));
   for (const path of [manifest.action.default_popup, manifest.background.service_worker, ...Object.values(manifest.icons)]) {
     if (!existsSync(join(payload, path))) throw Error(`Missing package file: ${path}`);
   }
