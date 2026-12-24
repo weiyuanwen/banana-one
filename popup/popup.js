@@ -1,5 +1,6 @@
-// Popup shell: password unlock, tab switching and site access. Each module adds its tab panel through
-// BananaPopup.registerPanel({ name, tab, panel, onShow, onHide, onRefresh }); see modules/*/popup-panel.js.
+// Popup shell: password unlock, the feature menu and site access. Each module adds its feature through
+// BananaPopup.registerPanel({ name, panel, onShow, onHide, onRefresh }); its menu item is the
+// .menu-item with data-panel="<name>". See modules/*/popup-panel.js.
 const unlockPanel = document.querySelector("#unlock-panel");
 const unlockForm = document.querySelector("#unlock-form");
 const unlockPassword = document.querySelector("#unlock-password");
@@ -7,7 +8,13 @@ const unlockSubmit = document.querySelector("#unlock-submit");
 const unlockError = document.querySelector("#unlock-error");
 const siteAccessButton = document.querySelector("#site-access-button");
 const siteAccessStatus = document.querySelector("#site-access-status");
+const { t } = BananaI18n;
+const featureMenu = document.querySelector("#feature-menu");
+const featureHeader = document.querySelector("#feature-header");
+const featureTitle = document.querySelector("#feature-title");
+const backButton = document.querySelector("#back-button");
 const panels = [];
+let activePanel = null;
 let currentSite = null;
 let siteAuthorized = false;
 const EDIT_LIMIT_MESSAGE = "Console error";
@@ -35,10 +42,9 @@ async function refreshSiteAccess() {
   siteAuthorized = await BananaSites.contains(currentSite);
   document.body.classList.toggle("site-authorized", siteAuthorized);
   siteAccessButton.disabled = !currentSite;
-  siteAccessButton.textContent = siteAuthorized ? "Thu hồi quyền website" : "Cho phép website";
-  siteAccessStatus.textContent = !currentSite ? "Mở một trang Facebook hoặc Zalo để sử dụng."
-    : siteAuthorized ? `Đã cấp quyền cho ${currentSite.origin}.`
-      : `Cấp quyền cho ${currentSite.origin} để chỉnh sửa và khôi phục sau khi tải lại.`;
+  siteAccessButton.textContent = t(siteAuthorized ? "site.revoke" : "site.allow");
+  siteAccessStatus.textContent = !currentSite ? t("site.unsupported")
+    : t(siteAuthorized ? "site.granted" : "site.request", { origin: currentSite.origin });
 }
 
 // Re-reads limit and site access, then lets every panel redraw for the current tab.
@@ -67,7 +73,7 @@ siteAccessButton.addEventListener("click", async () => {
     await refresh();
   } catch {
     await refreshSiteAccess().catch(() => {});
-    siteAccessStatus.textContent = "Chưa thể cập nhật quyền website. Hãy thử lại trên trang hiện tại.";
+    siteAccessStatus.textContent = t("site.failed");
     siteAccessButton.disabled = !currentSite;
   }
 });
@@ -93,7 +99,7 @@ async function lockExtension() {
   document.body.classList.remove("is-unlocked");
   unlockPanel.hidden = false;
   unlockPassword.value = "";
-  unlockError.textContent = "Phiên sử dụng đã hết hạn. Nhập mật khẩu để mở khóa lại.";
+  unlockError.textContent = t("unlock.expired");
   unlockPassword.focus();
 }
 
@@ -108,7 +114,7 @@ async function restoreAccessSession() {
     }
     if (stored[ACCESS_SESSION_KEY]) await chrome.storage.session.remove(ACCESS_SESSION_KEY);
   } catch {
-    unlockError.textContent = "Không thể khôi phục phiên. Hãy thử mở lại extension.";
+    unlockError.textContent = t("unlock.restoreFailed");
   }
   unlockPassword.focus();
 }
@@ -126,7 +132,7 @@ unlockForm.addEventListener("submit", async (event) => {
   try {
     if (!(await verifyAccessCode(unlockPassword.value))) {
       unlockPassword.value = "";
-      unlockError.textContent = "Mật khẩu không đúng. Vui lòng thử lại.";
+      unlockError.textContent = t("unlock.wrong");
       unlockPassword.focus();
       return;
     }
@@ -136,37 +142,51 @@ unlockForm.addEventListener("submit", async (event) => {
     unlockPassword.value = "";
     await refresh();
   } catch {
-    unlockError.textContent = "Không thể kiểm tra mật khẩu. Hãy đóng rồi mở lại extension.";
+    unlockError.textContent = t("unlock.checkFailed");
   } finally {
     unlockSubmit.disabled = false;
   }
 });
 
-function setActiveTab(name) {
-  for (const entry of panels) {
-    const active = entry.name === name;
-    entry.tab.classList.toggle("is-active", active);
-    entry.tab.setAttribute("aria-selected", String(active));
-    if (!active && !entry.panel.hidden) entry.onHide?.();
-    entry.panel.hidden = !active;
-  }
-  panels.find((entry) => entry.name === name)?.onShow?.();
+// One feature at a time: the menu lists them, choosing one shows only that feature with a Back button.
+function openPanel(name) {
+  const entry = panels.find((item) => item.name === name);
+  if (!entry) return;
+  activePanel = entry;
+  for (const item of panels) item.panel.hidden = item !== entry;
+  featureMenu.hidden = true;
+  featureHeader.hidden = false;
+  featureTitle.textContent = entry.item.querySelector("strong").textContent;
+  document.body.classList.add("in-feature");
+  document.body.classList.toggle("site-independent", entry.panel.hasAttribute("data-site-independent"));
+  backButton.focus();
+  entry.onShow?.();
+}
+
+function showMenu() {
+  const previous = activePanel;
+  if (!previous) return;
+  previous.onHide?.();
+  activePanel = null;
+  for (const item of panels) item.panel.hidden = true;
+  featureHeader.hidden = true;
+  featureMenu.hidden = false;
+  document.body.classList.remove("in-feature", "site-independent");
+  previous.item.focus();
 }
 
 function registerPanel(entry) {
+  entry.item = featureMenu.querySelector(`.menu-item[data-panel="${entry.name}"]`);
   panels.push(entry);
-  entry.tab.addEventListener("click", () => setActiveTab(entry.name));
-  entry.tab.addEventListener("keydown", (event) => {
-    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
-    event.preventDefault();
-    const index = panels.indexOf(entry);
-    const destination = event.key === "Home" ? panels[0]
-      : event.key === "End" ? panels.at(-1)
-        : panels[(index + (event.key === "ArrowRight" ? 1 : panels.length - 1)) % panels.length];
-    destination.tab.focus();
-    setActiveTab(destination.name);
-  });
+  entry.item.addEventListener("click", () => openPanel(entry.name));
 }
+
+backButton.addEventListener("click", showMenu);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !activePanel || event.target.closest?.("input, textarea")) return;
+  event.preventDefault();
+  showMenu();
+});
 
 globalThis.BananaPopup = {
   registerPanel,
@@ -177,5 +197,15 @@ globalThis.BananaPopup = {
   isSiteAuthorized: () => siteAuthorized
 };
 
-// Panel scripts load after this file; start once all of them have registered.
-document.addEventListener("DOMContentLoaded", () => void restoreAccessSession());
+// Language switch (top right): static text re-translates itself; rebuild what panels drew in code.
+BananaI18n.bindSwitch();
+BananaI18n.onChange(() => {
+  if (activePanel) featureTitle.textContent = activePanel.item.querySelector("strong").textContent;
+  for (const element of document.querySelectorAll("[data-edit-limit-status], #unlock-error")) {
+    if (element.textContent !== EDIT_LIMIT_MESSAGE) element.textContent = "";
+  }
+  if (document.body.classList.contains("is-unlocked")) void refresh();
+});
+
+// Panel scripts load after this file; start once all of them have registered and the language is known.
+document.addEventListener("DOMContentLoaded", () => void BananaI18n.ready.then(restoreAccessSession));

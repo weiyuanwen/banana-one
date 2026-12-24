@@ -51,7 +51,7 @@
       </style>
       <section role="alertdialog" aria-label="Console error">
         <p>Console error</p>
-        <button type="button">Đóng</button>
+        <button type="button">${BananaI18n.t("basic.close")}</button>
       </section>`;
     shadow.querySelector("button").addEventListener("click", close);
     document.documentElement.append(host);
@@ -106,16 +106,16 @@
         #cancel:hover { background: #f4f4f5; }
         p.error { margin: 8px 0 0; color: #a34439; font-size: 12px; }
       </style>
-      <section role="dialog" aria-label="Edit page text">
+      <section role="dialog" aria-label="${BananaI18n.t("basic.dialog")}">
         <div class="head">
           <img class="mark" alt="">
           <div><p class="title">Banana One</p><p class="slogan">One extension. Endless possibilities.</p></div>
         </div>
         <p class="site"></p>
-        <label for="value">Replacement text</label>
+        <label for="value">${BananaI18n.t("basic.replacement")}</label>
         <textarea id="value"></textarea>
         <p class="error" id="error" aria-live="polite"></p>
-        <footer><button id="cancel" type="button">Cancel</button><button id="apply" type="button">Apply</button></footer>
+        <footer><button id="cancel" type="button">${BananaI18n.t("basic.cancel")}</button><button id="apply" type="button">${BananaI18n.t("basic.apply")}</button></footer>
       </section>`;
     shadow.querySelector(".mark").src = chrome.runtime.getURL("icons/banana-48.png");
     shadow.querySelector(".site").textContent = location.hostname;
@@ -125,14 +125,14 @@
     shadow.querySelector("#cancel").addEventListener("click", close);
     shadow.querySelector("#apply").addEventListener("click", async () => {
       if (!target) {
-        shadow.querySelector("#error").textContent = "This element could not be identified safely.";
+        shadow.querySelector("#error").textContent = BananaI18n.t("basic.errIdentify");
         return;
       }
       const text = input.value;
       const pageKey = TampleRules.pageKeyFromUrl(location.href);
       const id = pageKey + "::" + target.selector;
       if (!TampleOverlay.canApply(element, id)) {
-        shadow.querySelector("#error").textContent = "Select a single text element to display this edit.";
+        shadow.querySelector("#error").textContent = BananaI18n.t("basic.errSingle");
         return;
       }
       try {
@@ -150,12 +150,12 @@
         if (response?.error === "edit-limit") { showLimit(); return; }
         if (!response?.ok) throw new Error("Storage failed");
         if (!TampleOverlay.apply(element, rule)) {
-          shadow.querySelector("#error").textContent = "Select a single text element to display this edit.";
+          shadow.querySelector("#error").textContent = BananaI18n.t("basic.errSingle");
           return;
         }
         close();
       } catch {
-        shadow.querySelector("#error").textContent = "Could not save this change. Try again.";
+        shadow.querySelector("#error").textContent = BananaI18n.t("basic.errSave");
       }
     });
     input.focus();

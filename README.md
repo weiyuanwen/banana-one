@@ -21,7 +21,7 @@ The popup shows the active site and the number of saved edits for that page. Use
 
 Applying an edited saved replacement updates the current page immediately when the target still matches uniquely. The updated value is stored for the next reload as well.
 
-The popup unlock lasts 30 minutes from successful password entry. Closing and reopening the popup does not restart that timer; after it expires, the popup tabs and the Messenger CRM dashboard require the password again. Restarting Chrome or reloading the extension also clears the temporary unlock session.
+The popup unlock lasts 30 minutes from successful password entry. Closing and reopening the popup does not restart that timer; after it expires, the feature menu and the Messenger CRM dashboard require the password again. Restarting Chrome or reloading the extension also clears the temporary unlock session.
 
 After unlocking, choose **Cho phép website** to grant access to the current website (Facebook and Zalo only). Banana registers its scripts only for sites you authorize. Use **Thu hồi quyền website** to revoke access. Existing saved edits remain in local storage until removed.
 
@@ -29,7 +29,7 @@ The FB Ads tab changes only local browser display. It does not update Meta campa
 
 ## Messenger CRM
 
-The **Messenger CRM** tab opens a dashboard that scans the Messenger conversation list (facebook.com/messages) and saves each contact to your CRM backend: name, Messenger ID, conversation link, and the approximate time of the last message (from the relative label Messenger shows, such as "5 tuần trước", counted back from scan time). Message content is never read.
+The **Messenger CRM** item in the popup menu opens a dashboard that scans the Messenger conversation list (facebook.com/messages) and saves each contact to your CRM backend: name, Messenger ID, conversation link, and the approximate time of the last message (from the relative label Messenger shows, such as "5 tuần trước", counted back from scan time). The backend keeps the first time it receives for each contact and never overwrites it; contacts saved before this field existed get it on their next scan. Message content is never read.
 
 1. Open Messenger, open the popup and choose **Cho phép website** for facebook.com.
 2. Open **Messenger CRM** → **Cài đặt kết nối**, and enter the API base URL (for example `https://api.example.vn/api`), the token, and the profile name shown on Messenger.
@@ -44,10 +44,11 @@ Basic and FB Ads share a limit of 30 successful Apply actions. The count starts 
 Plain scripts with no build step. Each feature lives in its own folder and shares code through `globalThis` namespaces.
 
 - `core/`: shared code: the message router (`BananaRouter`), the content-script registry (`core/modules.js`, the single place that lists each module's page scripts in load order), site access limited to Facebook/Zalo (`BananaSites`), the edit limit, and the unlock session.
-- `modules/text-editor/`, `modules/fb-ads/`, `modules/messenger-crm/`: each has `background.js` (its message handlers), `popup-panel.js` (its popup tab), and its page scripts under `content/`. Messenger CRM also has `services/` (settings and the CRM API client) and `dashboard/`.
-- `popup/`: shell only: password unlock, tab switching, site access.
+- `modules/text-editor/`, `modules/fb-ads/`, `modules/messenger-crm/`: each has `background.js` (its message handlers), `popup-panel.js` (its view in the popup), and its page scripts under `content/`. Messenger CRM also has `services/` (settings and the CRM API client) and `dashboard/`.
+- Language: Vietnamese (default) or English, switched with **VI | EN** at the top right of the popup or the dashboard; the choice applies everywhere, including the in-page editor. `core/i18n.js` holds the engine and shared strings; each module keeps its own strings in `modules/<name>/i18n.js`. Markup uses `data-i18n="key"` (plus `data-i18n-placeholder`, `-aria-label`, `-title`); code calls `BananaI18n.t("key", { name })`.
+- `popup/`: shell only: password unlock, the feature menu (choose a feature to open it, **‹ Quay lại** or Escape to return), site access.
 
-To add a module (for example Zalo): create `modules/<name>/`, add its page scripts to `core/modules.js`, import its `background.js` in `background/service-worker.js`, and add its tab, panel and script tag to `popup/popup.html`.
+To add a module (for example Zalo): create `modules/<name>/`, add its page scripts to `core/modules.js`, import its `background.js` in `background/service-worker.js`, add its menu item (`data-panel="<name>"`), panel and script tags to `popup/popup.html`, and put its Vietnamese and English strings in `modules/<name>/i18n.js`.
 
 ## Chrome Web Store
 

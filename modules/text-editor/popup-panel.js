@@ -7,13 +7,14 @@
   const ruleCount = document.querySelector("#rule-count");
   const savedCount = document.querySelector("#saved-count");
   const { currentTab, showEditLimit } = BananaPopup;
+  const { t } = BananaI18n;
 
 async function renderRules() {
   if (!BananaPopup.isSiteAuthorized()) return;
   const tab = await BananaPopup.currentTab();
   if (!tab?.url?.startsWith("http")) {
-    emptyState.textContent = "This page does not support text editing.";
-    pageName.textContent = "Unsupported page";
+    emptyState.textContent = t("basic.unsupportedEmpty");
+    pageName.textContent = t("basic.unsupportedPage");
     ruleCount.textContent = "";
     savedCount.textContent = "0";
     return;
@@ -23,7 +24,7 @@ async function renderRules() {
   const rules = await TampleRules.getRulesForPage(pageKey);
   rulesList.replaceChildren();
   emptyState.hidden = rules.length > 0;
-  ruleCount.textContent = rules.length ? rules.length + (rules.length === 1 ? " saved edit" : " saved edits") : "Ready to edit";
+  ruleCount.textContent = rules.length ? t(rules.length === 1 ? "basic.countOne" : "basic.countMany", { n: rules.length }) : t("basic.ready");
   savedCount.textContent = String(rules.length);
 
   for (const rule of rules) {
@@ -32,18 +33,18 @@ async function renderRules() {
     values.className = "rule-values";
     const originalField = document.createElement("label");
     originalField.className = "rule-field";
-    originalField.append(document.createTextNode("Original value"));
+    originalField.append(document.createTextNode(t("basic.original")));
     const originalEditor = document.createElement("textarea");
     originalEditor.value = rule.originalText || "";
     originalEditor.readOnly = true;
-    originalEditor.setAttribute("aria-label", "Original value");
+    originalEditor.setAttribute("aria-label", t("basic.original"));
     originalField.append(originalEditor);
     const newField = document.createElement("label");
     newField.className = "rule-field";
-    newField.append(document.createTextNode("New value"));
+    newField.append(document.createTextNode(t("basic.newValue")));
     const editor = document.createElement("textarea");
     editor.value = rule.text;
-    editor.setAttribute("aria-label", "New value");
+    editor.setAttribute("aria-label", t("basic.newValue"));
     newField.append(editor);
     values.append(originalField, newField);
     const controls = document.createElement("div");
@@ -53,12 +54,12 @@ async function renderRules() {
     const getApplyCount = () => Math.max(1, Number(rule.editCount) || 1);
     const updateApplyCount = () => {
       const count = getApplyCount();
-      editCount.textContent = `${count} ${count === 1 ? "apply" : "applies"}`;
+      editCount.textContent = t(count === 1 ? "basic.appliesOne" : "basic.appliesMany", { n: count });
     };
     updateApplyCount();
     const apply = document.createElement("button");
     apply.type = "button";
-    apply.textContent = "Apply";
+    apply.textContent = t("basic.apply");
     const applyRow = async () => {
       if (apply.disabled) return;
       apply.disabled = true;
@@ -82,18 +83,18 @@ async function renderRules() {
           }
         }
         status.textContent = result?.ok
-          ? "Saved text updated on this page."
+          ? t("basic.savedUpdated")
           : result?.reason === "target-not-found"
-            ? "Saved, but this target no longer matches. Remove and select it again."
+            ? t("basic.savedNotFound")
             : result?.reason === "unsupported-text-element"
-              ? "Saved, but this element cannot be displayed. Select a single text element."
-            : "Saved. Reload this page to reconnect the editor.";
+              ? t("basic.savedUnsupported")
+            : t("basic.savedReload");
         status.dataset.state = result?.ok ? "success" : "error";
         Object.assign(rule, updatedRule);
         updateApplyCount();
         if (saved.remaining === 0) showEditLimit();
       } catch {
-        status.textContent = "Could not save this edit. Try again.";
+        status.textContent = t("basic.saveFailed");
         status.dataset.state = "error";
       } finally {
         apply.disabled = false;
@@ -107,7 +108,7 @@ async function renderRules() {
     });
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.textContent = "Remove";
+    remove.textContent = t("basic.remove");
     remove.addEventListener("click", async () => {
       await TampleRules.removeRule(rule.id);
       await renderRules();
@@ -123,34 +124,33 @@ editButton.addEventListener("click", async () => {
   if (!limit || limit.remaining === 0) { showEditLimit(); return; }
   const tab = await currentTab();
   if (!tab?.id || !tab.url?.startsWith("http")) {
-    status.textContent = "Open a regular webpage first.";
+    status.textContent = t("basic.openPage");
     status.dataset.state = "error";
     return;
   }
   editButton.disabled = true;
-  editButton.querySelector("span").textContent = "Starting text picker…";
+  editButton.querySelector("span").textContent = t("basic.starting");
   status.textContent = "";
   try {
     const result = await chrome.runtime.sendMessage({ type: "START_EDIT", tabId: tab.id });
     if (result?.error === "edit-limit") {
       showEditLimit();
       editButton.disabled = false;
-      editButton.querySelector("span").textContent = "Edit page text";
+      editButton.querySelector("span").textContent = t("basic.edit");
       return;
     }
     if (!result?.ok) throw new Error("Could not reach the page");
     window.close();
   } catch {
-    status.textContent = "Could not start. Reload this page and try again.";
+    status.textContent = t("basic.startFailed");
     status.dataset.state = "error";
     editButton.disabled = false;
-    editButton.querySelector("span").textContent = "Edit page text";
+    editButton.querySelector("span").textContent = t("basic.edit");
   }
 });
 
   BananaPopup.registerPanel({
     name: "basic",
-    tab: document.querySelector("#basic-tab"),
     panel: document.querySelector("#basic-panel"),
     onRefresh: renderRules
   });

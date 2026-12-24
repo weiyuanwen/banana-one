@@ -7,16 +7,18 @@
   const adsTableScroll = document.querySelector("#ads-table-scroll");
   const campaignRows = document.querySelector("#campaign-rows");
   const { currentTab, showEditLimit } = BananaPopup;
+  const { t } = BananaI18n;
   let adsTableExpanded = false;
 
+// Labels come from BananaI18n ("ads.col.<key>").
 const campaignFields = [
-  { key: "campaign", label: "Chiến dịch" },
-  { key: "results", label: "Kết quả" },
-  { key: "costPerResult", label: "Chi phí trên mỗi kết quả" },
-  { key: "budget", label: "Ngân sách" },
-  { key: "amountSpent", label: "Số tiền đã chi tiêu" },
-  { key: "impressions", label: "Lượt hiển thị" },
-  { key: "reach", label: "Người tiếp cận" }
+  { key: "campaign" },
+  { key: "results" },
+  { key: "costPerResult" },
+  { key: "budget" },
+  { key: "amountSpent" },
+  { key: "impressions" },
+  { key: "reach" }
 ];
 
 function renderCampaigns(campaigns) {
@@ -30,7 +32,7 @@ function renderCampaigns(campaigns) {
       input.type = "text";
       input.className = "campaign-value";
       input.value = campaign.values[field.key] || "";
-      input.setAttribute("aria-label", `${field.label}: ${campaign.originalCampaignName || campaign.values.campaign}`);
+      input.setAttribute("aria-label", `${t("ads.col." + field.key)}: ${campaign.originalCampaignName || campaign.values.campaign}`);
       input.dataset.field = field.key;
       cell.append(input);
       row.append(cell);
@@ -41,7 +43,7 @@ function renderCampaigns(campaigns) {
     const applyButton = document.createElement("button");
     applyButton.type = "button";
     applyButton.className = "campaign-apply";
-    applyButton.textContent = "Apply";
+    applyButton.textContent = t("ads.apply");
     applyButton.addEventListener("click", async () => {
       applyButton.disabled = true;
       const override = {
@@ -63,15 +65,15 @@ function renderCampaigns(campaigns) {
           : null;
         if (result?.ok) {
           campaign.values = { ...override.values };
-          adsStatus.textContent = "Đã áp dụng và lưu hiển thị cục bộ. Dữ liệu Meta không thay đổi.";
+          adsStatus.textContent = t("ads.applied");
           adsStatus.dataset.state = "success";
         } else {
-          adsStatus.textContent = "Đã lưu cục bộ. Hãy tải lại Ads Manager để áp dụng lên trang.";
+          adsStatus.textContent = t("ads.savedReload");
           adsStatus.dataset.state = "info";
         }
         if (saved.remaining === 0) showEditLimit();
       } catch {
-        adsStatus.textContent = "Không lưu được thay đổi. Hãy thử lại.";
+        adsStatus.textContent = t("ads.saveFailed");
         adsStatus.dataset.state = "error";
       } finally {
         applyButton.disabled = false;
@@ -80,7 +82,7 @@ function renderCampaigns(campaigns) {
     const resetButton = document.createElement("button");
     resetButton.type = "button";
     resetButton.className = "campaign-reset";
-    resetButton.textContent = "Reset";
+    resetButton.textContent = t("ads.reset");
     resetButton.disabled = !campaign.hasOverride;
     resetButton.addEventListener("click", async () => {
       if (resetButton.disabled) return;
@@ -103,15 +105,15 @@ function renderCampaigns(campaigns) {
           campaign.hasOriginalSnapshot = true;
           for (const field of campaignFields) inputs[field.key].value = result.campaign.values[field.key] || "";
           adsStatus.textContent = result.refreshed
-            ? "Đã xóa dữ liệu chỉnh sửa và tải lại số liệu hiện tại của campaign."
-            : "Đã xóa dữ liệu chỉnh sửa và quét lại campaign.";
+            ? t("ads.resetRefreshed")
+            : t("ads.resetRescanned");
           adsStatus.dataset.state = "success";
         } else {
-          adsStatus.textContent = "Đã xóa chỉnh sửa đã lưu nhưng chưa tải lại được campaign. Hãy tải lại Ads Manager.";
+          adsStatus.textContent = t("ads.resetPartial");
           adsStatus.dataset.state = "info";
         }
       } catch {
-        adsStatus.textContent = "Không thể đặt lại campaign. Hãy thử lại.";
+        adsStatus.textContent = t("ads.resetFailed");
         adsStatus.dataset.state = "error";
         resetButton.disabled = false;
       }
@@ -125,16 +127,16 @@ function renderCampaigns(campaigns) {
 async function scanCampaigns() {
   if (!BananaPopup.isSiteAuthorized()) return;
   scanCampaignsButton.disabled = true;
-  scanCampaignsButton.textContent = "Đang quét…";
-  adsStatus.textContent = "Đang đọc bảng campaign…";
+  scanCampaignsButton.textContent = t("ads.scanning");
+  adsStatus.textContent = t("ads.reading");
   adsStatus.dataset.state = "loading";
   try {
     const tab = await currentTab();
     if (!tab?.id || !/^https?:\/\/(?:[^/]+\.)?facebook\.com\//i.test(tab.url || "") || !tab.url.includes("/adsmanager/")) {
       adsTableScroll.hidden = true;
       adsEmpty.hidden = false;
-      adsEmpty.textContent = "Mở trang Campaigns trong Meta Ads Manager, rồi quét lại.";
-      adsStatus.textContent = "Chưa mở Meta Ads Manager.";
+      adsEmpty.textContent = t("ads.openAdsManager");
+      adsStatus.textContent = t("ads.notAdsManager");
       adsStatus.dataset.state = "error";
       return;
     }
@@ -143,9 +145,9 @@ async function scanCampaigns() {
       adsTableScroll.hidden = true;
       adsEmpty.hidden = false;
       adsEmpty.textContent = result?.reason === "campaign-table-not-found"
-        ? "Chưa nhận diện được bảng campaign. Kiểm tra các cột trong Ads Manager, tải lại trang rồi quét lại."
-        : "Không đọc được bảng. Hãy tải lại trang Ads Manager rồi quét lại.";
-      adsStatus.textContent = "Không tìm thấy bảng campaign có thể đọc.";
+        ? t("ads.tableNotFound")
+        : t("ads.tableUnreadable");
+      adsStatus.textContent = t("ads.noReadableTable");
       adsStatus.dataset.state = "error";
       return;
     }
@@ -153,24 +155,24 @@ async function scanCampaigns() {
     const missing = campaignFields.filter((field) => !result.detectedColumns.includes(field.key));
     adsTableScroll.hidden = result.campaigns.length === 0;
     adsEmpty.hidden = result.campaigns.length > 0;
-    adsEmpty.textContent = "Không có dòng campaign nào đang được hiển thị trong bảng.";
+    adsEmpty.textContent = t("ads.noRows");
     adsStatus.dataset.state = missing.length ? "info" : "success";
     adsStatus.textContent = missing.length
-      ? `Đã quét ${result.campaigns.length} campaign; chưa nhận diện được: ${missing.map((field) => field.label).join(", ")}.`
-      : `Đã quét ${result.campaigns.length} campaign đang hiển thị. Chỉ các dòng đã tải trong bảng được đọc.`;
+      ? t("ads.scannedMissing", { n: result.campaigns.length, missing: missing.map((field) => t("ads.col." + field.key)).join(", ") })
+      : t("ads.scanned", { n: result.campaigns.length });
   } catch {
-    adsStatus.textContent = "Có lỗi khi quét campaign. Hãy tải lại trang rồi thử lại.";
+    adsStatus.textContent = t("ads.scanFailed");
     adsStatus.dataset.state = "error";
   } finally {
     scanCampaignsButton.disabled = false;
-    scanCampaignsButton.textContent = "Quét lại";
+    scanCampaignsButton.textContent = t("ads.rescan");
   }
 }
 
   function syncExpanded() {
     const visible = !adsPanel.hidden;
     document.body.classList.toggle("ads-expanded", visible && adsTableExpanded);
-    expandAdsTableButton.textContent = adsTableExpanded ? "Thu gọn bảng" : "Mở rộng bảng";
+    expandAdsTableButton.textContent = t(adsTableExpanded ? "ads.collapse" : "ads.expand");
     expandAdsTableButton.setAttribute("aria-expanded", String(visible && adsTableExpanded));
   }
 
@@ -182,7 +184,6 @@ async function scanCampaigns() {
 
   BananaPopup.registerPanel({
     name: "ads",
-    tab: document.querySelector("#ads-tab"),
     panel: adsPanel,
     onShow: () => {
       syncExpanded();

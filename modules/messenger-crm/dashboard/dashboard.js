@@ -1,6 +1,7 @@
 // Messenger CRM dashboard. Settings live in BananaMessengerSettings, API calls go through BananaCrmApi,
 // and scanning reuses the content scripts Banana One registers for an authorised facebook.com.
 const PER_PAGE = 20;
+const { t } = BananaI18n;
 
 const accountInput = document.querySelector("#account-name");
 const apiBaseInput = document.querySelector("#api-base");
@@ -26,6 +27,13 @@ let lastSavedShown = 0;
 let scanningTabId = null;
 const stopButton = document.querySelector("#stop-button");
 
+// Connection label keeps its i18n key so a language switch re-translates it.
+function setConnection(key) {
+  connectionState.classList.add("ok");
+  connectionState.lastElementChild.dataset.i18n = key;
+  connectionState.lastElementChild.textContent = t(key);
+}
+
 function status(message, kind) {
   statusBox.textContent = message;
   statusBox.className = "status " + (kind || "");
@@ -43,13 +51,13 @@ function showTab(name) {
 
 function errorMessage(error) {
   const text = (error && error.message) || "";
-  return text === "messenger-not-open" ? "Mở Messenger (facebook.com/messages) và cấp quyền facebook.com trong popup Banana One (Cho phép website), rồi thử lại."
-    : text === "site-permission-required" ? "Chưa cấp quyền facebook.com. Mở popup Banana One trên tab Messenger và chọn Cho phép website."
-      : text === "not-configured" ? "Cài đặt API URL và token trước khi đồng bộ."
-      : text === "api-401" ? "API token không đúng."
-        : text === "api-503" ? "Backend chưa cấu hình MESSENGER_SYNC_TOKEN."
-          : text.indexOf("api-") === 0 || error instanceof TypeError ? "Backend API chưa kết nối được. Kiểm tra URL và cấu hình CORS của backend."
-            : text || "Có lỗi khi quét và đồng bộ.";
+  return text === "messenger-not-open" ? t("crm.err.notOpen")
+    : text === "site-permission-required" ? t("crm.err.sitePermission")
+      : text === "not-configured" ? t("crm.err.notConfigured")
+      : text === "api-401" ? t("crm.err.api401")
+        : text === "api-503" ? t("crm.err.api503")
+          : text.indexOf("api-") === 0 || error instanceof TypeError ? t("crm.err.api")
+            : text || t("crm.err.generic");
 }
 
 function formSettings() {
@@ -75,7 +83,7 @@ async function loadContacts(page) {
 
 function renderContacts() {
   pager.hidden = lastPage <= 1;
-  pageInfo.textContent = "Trang " + currentPage + " / " + lastPage;
+  pageInfo.textContent = t("crm.page", { page: currentPage, last: lastPage });
   prevButton.disabled = currentPage <= 1;
   nextButton.disabled = currentPage >= lastPage;
   contactsBody.replaceChildren();
@@ -84,7 +92,7 @@ function renderContacts() {
     row.className = "empty";
     const cell = document.createElement("td");
     cell.colSpan = 7;
-    cell.textContent = "Chưa có khách nào trong CRM. Mở Messenger, cấp quyền facebook.com trong popup Banana One rồi bấm Quét và đồng bộ.";
+    cell.textContent = t("crm.empty");
     row.append(cell);
     contactsBody.append(row);
     return;
@@ -100,34 +108,34 @@ function renderContacts() {
     const phone = document.createElement("td");
     phone.className = "id-cell";
     phone.textContent = contact.phone || "—";
-    if (contact.customer_name) phone.title = "Khách hàng: " + contact.customer_name;
+    if (contact.customer_name) phone.title = t("crm.customer", { name: contact.customer_name });
     const lastMessage = document.createElement("td");
     lastMessage.className = "id-cell";
-    lastMessage.textContent = contact.last_message_at ? new Date(contact.last_message_at).toLocaleDateString("vi-VN") : "—";
-    if (contact.last_message_label) lastMessage.title = "Lúc quét Messenger ghi: " + contact.last_message_label;
+    lastMessage.textContent = contact.last_message_at ? new Date(contact.last_message_at).toLocaleDateString(BananaI18n.get() === "en" ? "en-GB" : "vi-VN") : "—";
+    if (contact.last_message_label) lastMessage.title = t("crm.lastMessageAt", { label: contact.last_message_label });
     const urlCell = document.createElement("td");
     const link = document.createElement("a");
     link.className = "url-link";
     link.href = contact.conversation_url;
-    link.textContent = "Mở hội thoại ↗";
+    link.textContent = t("crm.openConversation");
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     urlCell.append(link);
     const messageCell = document.createElement("td");
     const input = document.createElement("input");
     input.className = "message-input";
-    input.placeholder = "Nhập nội dung…";
-    input.setAttribute("aria-label", "Tin nhắn gửi tới " + contact.contact_name);
+    input.placeholder = t("crm.messagePlaceholder");
+    input.setAttribute("aria-label", t("crm.messageTo", { name: contact.contact_name }));
     messageCell.append(input);
     const actionCell = document.createElement("td");
     const send = document.createElement("button");
     send.className = "send-button";
-    send.textContent = "Gửi tin nhắn";
+    send.textContent = t("crm.send");
     send.addEventListener("click", async () => {
       const text = input.value.trim();
-      if (!text) { status("Nhập nội dung tin nhắn trước.", "error"); input.focus(); return; }
+      if (!text) { status(t("crm.sendEmpty"), "error"); input.focus(); return; }
       send.disabled = true;
-      status("Đang mở hội thoại với " + contact.contact_name + "…");
+      status(t("crm.sendOpening", { name: contact.contact_name }));
       try {
         const tab = await messengerTab();
         const loaded = waitForMessengerTab(tab.id);
@@ -139,10 +147,10 @@ function renderContacts() {
           conversationId: contact.conversation_id
         });
         if (!result || !result.ok) throw new Error((result && result.error) || "send-failed");
-        status("Đã gửi tin nhắn tới " + contact.contact_name + ".", "success");
+        status(t("crm.sendDone", { name: contact.contact_name }), "success");
         input.value = "";
       } catch {
-        status("Chưa gửi được. Mở hội thoại và kiểm tra ô soạn tin nhắn.", "error");
+        status(t("crm.sendFailed"), "error");
       } finally {
         send.disabled = false;
       }
@@ -183,14 +191,14 @@ async function ensureScanner(tab) {
 async function scanAndSync() {
   const settings = formSettings();
   const accountName = settings.accountName;
-  if (!accountName) { status("Nhập tên profile Facebook cần xác nhận.", "error"); accountInput.focus(); return; }
-  if (!settings.apiBase || !settings.token) { status("Cài đặt API URL và token trước khi đồng bộ.", "error"); showTab("settings"); return; }
+  if (!accountName) { status(t("crm.needAccount"), "error"); accountInput.focus(); return; }
+  if (!settings.apiBase || !settings.token) { status(t("crm.err.notConfigured"), "error"); showTab("settings"); return; }
   scanButton.disabled = true;
   stopButton.hidden = false;
   stopButton.disabled = false;
   lastSavedShown = 0;
   progress.hidden = false;
-  progressText.textContent = "Đang kiểm tra profile Facebook…";
+  progressText.textContent = t("crm.checkingProfile");
   status("");
   try {
     // The background worker saves each batch with the stored settings, so persist what is on screen first.
@@ -198,7 +206,7 @@ async function scanAndSync() {
     const tab = await messengerTab();
     scanningTabId = tab.id;
     await ensureScanner(tab);
-    progressText.textContent = "Đang quét danh sách hội thoại…";
+    progressText.textContent = t("crm.scanningList");
     // Hidden tabs get throttled timers and no rendering, so Messenger stops loading rows; show it while scanning.
     const dashboardTab = await chrome.tabs.getCurrent();
     await chrome.tabs.update(tab.id, { active: true });
@@ -210,20 +218,19 @@ async function scanAndSync() {
     if (dashboardTab) await chrome.tabs.update(dashboardTab.id, { active: true }).catch(() => {});
     if (!result || !result.ok) {
       const errors = {
-        "account-mismatch": "Tên profile trên Messenger không trùng khớp. Đã dừng quét.",
+        "account-mismatch": t("crm.err.accountMismatch"),
         "site-permission-required": errorMessage(new Error("site-permission-required")),
-        "conversation-list-not-found": "Không thấy danh sách Đoạn chat. Mở hộp thư Messenger rồi thử lại.",
-        "scan-failed": "Quét bị gián đoạn. Tải lại Messenger rồi thử lại.",
-        "no-connection": "Không kết nối được Messenger. Hãy tải lại tab Messenger."
+        "conversation-list-not-found": t("crm.err.listNotFound"),
+        "scan-failed": t("crm.err.scanFailed"),
+        "no-connection": t("crm.err.noConnection")
       };
       const reason = errors[result && result.error] || errorMessage(new Error(result && result.error));
-      throw new Error(result && result.saved ? reason + " Đã lưu " + result.saved + " khách trước khi dừng." : reason);
+      throw new Error(result && result.saved ? t("crm.err.savedBeforeStop", { reason, n: result.saved }) : reason);
     }
-    if (!result.count) { status("Không tìm thấy hội thoại nào đang tải trong danh sách.", "error"); return; }
-    const note = result.stopped ? " Đã dừng theo yêu cầu." : " Đã quét hết danh sách.";
-    status("Đã lưu " + result.saved + " khách vào CRM. Mới " + result.created + ", cập nhật " + result.updated + "." + note, "success");
-    connectionState.classList.add("ok");
-    connectionState.lastElementChild.textContent = "CRM đã kết nối";
+    if (!result.count) { status(t("crm.noConversations"), "error"); return; }
+    const note = t(result.stopped ? "crm.stoppedNote" : "crm.finishedNote");
+    status(t("crm.done", { saved: result.saved, created: result.created, updated: result.updated, note }), "success");
+    setConnection("crm.connected");
     await loadContacts(1);
   } catch (error) {
     status(errorMessage(error), "error");
@@ -238,7 +245,7 @@ async function scanAndSync() {
 function stopScan() {
   if (!scanningTabId) return;
   stopButton.disabled = true;
-  progressText.textContent = "Đang dừng và lưu phần còn lại…";
+  progressText.textContent = t("crm.stopping");
   chrome.tabs.sendMessage(scanningTabId, { type: "STOP_MESSENGER_SCAN" }).catch(() => {});
 }
 
@@ -249,11 +256,10 @@ stopButton.addEventListener("click", stopScan);
 document.querySelector("#save-settings").addEventListener("click", async () => {
   const settings = formSettings();
   try { new URL(settings.apiBase); }
-  catch { status("Địa chỉ API chưa hợp lệ.", "error"); return; }
+  catch { status(t("crm.err.invalidApi"), "error"); return; }
   await BananaMessengerSettings.save(settings);
-  connectionState.classList.add("ok");
-  connectionState.lastElementChild.textContent = "Đã lưu cấu hình";
-  status("Đã lưu. Kiểm tra token và CORS ở backend rồi quét danh sách.", "success");
+  setConnection("crm.settingsJustSaved");
+  status(t("crm.savedCheck"), "success");
   loadContacts(1);
 });
 prevButton.addEventListener("click", () => loadContacts(currentPage - 1));
@@ -262,11 +268,18 @@ nextButton.addEventListener("click", () => loadContacts(currentPage + 1));
 chrome.runtime.onMessage.addListener((message) => {
   if (message.type === "MESSENGER_SCAN_PROGRESS") {
     if (!stopButton.disabled) {
-      progressText.textContent = "Đang cuộn và quét… " + message.count + " khách · đã lưu " + message.saved + " vào CRM";
+      progressText.textContent = t("crm.progress", { count: message.count, saved: message.saved });
     }
     if (message.saved > lastSavedShown) { lastSavedShown = message.saved; loadContacts(currentPage); }
   }
   if (message.type === "MESSENGER_AUTO_SYNC_COMPLETE") loadContacts(currentPage);
+});
+
+BananaI18n.bindSwitch();
+// Static text re-translates itself; the table, pager and messages are rebuilt in the new language.
+BananaI18n.onChange(() => {
+  renderContacts();
+  status("");
 });
 
 // The dashboard follows the popup's password unlock; locked, it shows nothing from the CRM.
@@ -281,8 +294,7 @@ chrome.runtime.onMessage.addListener((message) => {
   tokenInput.value = settings.token;
   renderContacts();
   if (BananaMessengerSettings.isComplete(settings)) {
-    connectionState.classList.add("ok");
-    connectionState.lastElementChild.textContent = "Cấu hình đã lưu";
+    setConnection("crm.settingsSaved");
     loadContacts(1);
   }
 })();

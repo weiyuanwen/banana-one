@@ -117,22 +117,42 @@ try {
   const fixture = await page(fixtureUrl);
   await new Promise((done) => setTimeout(done, 600));
   console.log('Popup title:', await evaluate(popup, 'document.title'));
-  // Popup shell: a live unlock session shows every module tab, and arrow keys wrap across all of them.
+  // Popup shell: a live unlock session opens on the feature menu; choosing a feature shows only it, Back returns.
   await evaluate(popup, `chrome.storage.session.set({'tamplebanana.access.expiresAt': Date.now() + 600000})`);
   await call('Page.reload', {}, popup);
   await new Promise((done) => setTimeout(done, 600));
   const shell = await evaluate(popup, `(() => {
-    const tabs = [...document.querySelectorAll('[role=tab]')];
-    const visible = () => [...document.querySelectorAll('[role=tabpanel]')].filter((panel) => !panel.hidden).map((panel) => panel.id);
-    const result = { unlocked: document.body.classList.contains('is-unlocked'), tabs: tabs.map((tab) => tab.id) };
-    tabs.at(-1).click();
-    result.last = visible();
-    tabs.at(-1).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    result.wrapped = visible();
+    const items = [...document.querySelectorAll('.menu-item')];
+    const menu = document.querySelector('#feature-menu');
+    const visible = () => [...document.querySelectorAll('.tab-panel')].filter((panel) => !panel.hidden).map((panel) => panel.id);
+    const result = { unlocked: document.body.classList.contains('is-unlocked'), items: items.map((item) => item.id), menu: !menu.hidden, initial: visible() };
+    items.at(-1).click();
+    Object.assign(result, { opened: visible(), menuAfterOpen: !menu.hidden, title: document.querySelector('#feature-title').textContent, focus: document.activeElement.id });
+    document.querySelector('#back-button').click();
+    Object.assign(result, { back: visible(), menuAfterBack: !menu.hidden, focusBack: document.activeElement.id });
+    items[0].click();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    result.escape = visible();
     return result;
   })()`);
-  if (!shell.unlocked || shell.tabs.length < 2 || shell.last.length !== 1 || shell.wrapped[0] !== 'basic-panel') throw Error('Popup shell failed: ' + JSON.stringify(shell));
-  console.log('Popup shell: unlocked, tabs', shell.tabs.join(', '), '- arrow keys wrap');
+  if (!shell.unlocked || shell.items.length !== 3 || !shell.menu || shell.initial.length || shell.opened.join() !== 'messenger-panel' || shell.menuAfterOpen
+    || !shell.title || shell.focus !== 'back-button' || shell.back.length || !shell.menuAfterBack || shell.focusBack !== shell.items.at(-1) || shell.escape.length) {
+    throw Error('Popup menu failed: ' + JSON.stringify(shell));
+  }
+  console.log('Popup menu:', shell.items.join(', '), '- opens one feature, Back and Escape return to the menu');
+  const english = await evaluate(popup, `(async () => {
+    const rawKeys = [...document.querySelectorAll('body *')].filter((el) => !el.children.length && /^[a-z]+(\\.[a-zA-Z]+)+$/.test(el.textContent.trim())).map((el) => el.textContent.trim());
+    const before = document.querySelector('#menu-basic strong').textContent;
+    document.querySelector('[data-lang-option="en"]').click();
+    await new Promise((done) => setTimeout(done, 150));
+    return { rawKeys, before, after: document.querySelector('#menu-basic strong').textContent, lang: document.documentElement.lang,
+      stored: (await chrome.storage.local.get('banana.language'))['banana.language'],
+      pressed: document.querySelector('[data-lang-option="en"]').getAttribute('aria-pressed') };
+  })()`);
+  if (english.rawKeys.length || english.before !== 'Sửa chữ trên trang' || english.after !== 'Edit page text' || english.lang !== 'en' || english.stored !== 'en' || english.pressed !== 'true') {
+    throw Error('Language switch failed: ' + JSON.stringify(english));
+  }
+  console.log('Language: popup switches VI → EN and remembers it');
   const scope = await evaluate(popup, `['https://www.facebook.com/messages/t/', 'https://chat.zalo.me/', 'https://zalo.me/', 'https://example.com/', 'https://evilfacebook.com/', 'http://www.facebook.com/']
     .map((url) => !!BananaSites.siteForUrl(url))`);
   if (JSON.stringify(scope) !== '[true,true,true,false,false,false]') throw Error('Site scope is not Facebook/Zalo only: ' + JSON.stringify(scope));
@@ -150,6 +170,19 @@ try {
   const activation = await evaluate(popup, `chrome.runtime.sendMessage({type:'ACTIVATE_SITE',tabId:${tab.id}})`);
   if (!activation?.ok) throw Error('Site activation failed');
   console.log('Site activated; ping:', await evaluate(popup, `chrome.tabs.sendMessage(${tab.id},{type:'BANANA_PING'})`));
+  // The in-page editor follows the language chosen in the popup (English at this point).
+  await evaluate(popup, `chrome.tabs.sendMessage(${tab.id},{type:'START_PICKER'})`);
+  const dialog = await evaluate(fixture, `(async () => {
+    document.querySelector('#sample').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, composed: true }));
+    document.querySelector('#sample').click();
+    await new Promise((done) => setTimeout(done, 100));
+    const shadow = document.querySelector('[data-tamplebanana-root]')?.shadowRoot;
+    const result = { label: shadow?.querySelector('label')?.textContent, cancel: shadow?.querySelector('#cancel')?.textContent };
+    shadow?.querySelector('#cancel')?.click();
+    return result;
+  })()`);
+  if (dialog.label !== 'Replacement text' || dialog.cancel !== 'Cancel') throw Error('In-page editor language failed: ' + JSON.stringify(dialog));
+  console.log('Language: in-page editor shown in English');
   if ((await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).length !== 1) throw Error('Expected one site registration');
   await evaluate(popup, `chrome.storage.local.set({'tamplebanana.rules.v1':[{id:'verify',pageKey:${JSON.stringify(legacyPageKey)},selector:'#sample',originalText:'Hành động',text:'Hành động abc',tagName:'span'}]})`);
   await call('Page.reload', {}, fixture);
@@ -218,7 +251,7 @@ try {
   console.log('Messenger: profile checked, 2 conversations synced to the CRM with last-message time');
   await call('Page.reload', {}, popup);
   await new Promise((done) => setTimeout(done, 600));
-  const messengerPanel = await evaluate(popup, `(() => { document.querySelector('#messenger-tab').click();
+  const messengerPanel = await evaluate(popup, `(() => { document.querySelector('#menu-messenger').click();
     const panel = document.querySelector('#messenger-panel');
     return { visible: getComputedStyle(panel).display !== 'none', status: document.querySelector('#messenger-status').textContent }; })()`);
   await new Promise((done) => setTimeout(done, 200));
@@ -230,6 +263,17 @@ try {
   const table = await evaluate(dashboard, `({ rows: document.querySelectorAll('#contacts-body tr:not(.empty)').length, total: document.querySelector('#contact-count').textContent,
     last: document.querySelector('#contacts-body tr td:nth-child(4)')?.title })`);
   if (table.rows !== 2 || table.total !== '2' || !table.last?.includes('tuần')) throw Error('Messenger dashboard failed: ' + JSON.stringify(table));
+  const dashboardLang = await evaluate(dashboard, `(async () => {
+    const english = { rawKeys: [...document.querySelectorAll('body *')].filter((el) => !el.children.length && /^[a-z]+(\\.[a-zA-Z]+)+$/.test(el.textContent.trim())).map((el) => el.textContent.trim()), title: document.querySelector('h1').textContent, page: document.querySelector('#page-info').textContent };
+    document.querySelector('[data-lang-option="vi"]').click();
+    await new Promise((done) => setTimeout(done, 150));
+    return { english, vietnamese: document.querySelector('h1').textContent, page: document.querySelector('#page-info').textContent };
+  })()`);
+  await new Promise((done) => setTimeout(done, 200));
+  const popupFollowed = await evaluate(popup, `document.querySelector('#menu-basic strong').textContent`);
+  if (dashboardLang.english.rawKeys.length || dashboardLang.english.title !== 'Messenger contacts' || dashboardLang.vietnamese !== 'Khách Messenger' || !dashboardLang.page.startsWith('Trang')
+    || popupFollowed !== 'Sửa chữ trên trang') throw Error('Dashboard language failed: ' + JSON.stringify({ dashboardLang, popupFollowed }));
+  console.log('Language: dashboard opened in English; switching it to VI also switched the popup');
   await evaluate(dashboard, `chrome.storage.session.remove(BananaAccess.KEY)`);
   await call('Page.reload', {}, dashboard);
   await new Promise((done) => setTimeout(done, 500));

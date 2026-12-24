@@ -7,13 +7,13 @@
   async function renderStatus() {
     const settings = await BananaMessengerSettings.get().catch(() => null);
     if (!settings || !BananaMessengerSettings.isComplete(settings)) {
-      statusText.textContent = "Chưa cấu hình. Mở Messenger CRM để nhập địa chỉ API, token và tên profile.";
+      statusText.textContent = BananaI18n.t("crm.notConfigured");
       statusText.dataset.state = "info";
       return;
     }
     let host = settings.apiBase;
     try { host = new URL(settings.apiBase).host; } catch {}
-    statusText.textContent = `Đồng bộ khách của “${settings.accountName}” về ${host}.`;
+    statusText.textContent = BananaI18n.t("crm.syncing", { account: settings.accountName, host });
     statusText.dataset.state = "success";
   }
 
@@ -30,7 +30,6 @@
 
   BananaPopup.registerPanel({
     name: "messenger",
-    tab: document.querySelector("#messenger-tab"),
     panel,
     onShow: renderStatus,
     onRefresh: renderStatus

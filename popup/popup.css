@@ -54,9 +54,13 @@ textarea::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover);
 
 main { padding: 18px; }
 
-body:not(.is-unlocked) .tabs,
+body:not(.is-unlocked) .feature-menu,
+body:not(.is-unlocked) .feature-header,
 body:not(.is-unlocked) .site-access,
 body:not(.is-unlocked) .tab-panel { display: none !important; }
+/* Site access only matters inside a feature that acts on the current page. */
+body:not(.in-feature) .site-access,
+body.site-independent .site-access { display: none !important; }
 /* Panels that act on the current page need its site authorised; data-site-independent panels (Messenger CRM) do not. */
 body:not(.site-authorized) .tab-panel:not([data-site-independent]) { display: none !important; }
 .messenger-panel { display: grid; gap: 10px; }
@@ -79,11 +83,19 @@ body:not(.site-authorized) .tab-panel:not([data-site-independent]) { display: no
 #unlock-submit:disabled { cursor: wait; opacity: .65; }
 #unlock-error { min-height: 17px; color: var(--error) !important; }
 
-.tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
-.tab { min-height: 36px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-weight: 650; }
-.tab:hover { background: rgb(255 255 255 / 45%); color: var(--ink); }
-.tab.is-active { border-bottom-color: var(--banana-border-hover); color: var(--ink); }
-.tab:focus-visible, .secondary-button:focus-visible, .campaign-apply:focus-visible, .campaign-reset:focus-visible, .campaign-value:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.feature-menu { display: grid; gap: 6px; }
+.feature-menu[hidden], .feature-header[hidden] { display: none; }
+.menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 58px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 0; background: var(--panel); color: var(--ink); cursor: pointer; font: inherit; text-align: left; }
+.menu-item:hover { border-color: var(--banana-border); background: var(--banana-wash); }
+.menu-text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.menu-text strong { font-size: 13px; font-weight: 700; }
+.menu-text small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.menu-chevron { flex: none; color: var(--muted); font-size: 20px; line-height: 1; }
+.feature-header { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.feature-header h2 { margin: 0; font-size: 14px; }
+.back-button { min-height: 32px; padding: 0 10px; border: 1px solid var(--control-line); border-radius: 0; background: var(--panel); color: var(--ink); cursor: pointer; font: inherit; font-size: 12px; font-weight: 650; }
+.back-button:hover { background: var(--panel-hover); }
+.menu-item:focus-visible, .back-button:focus-visible, .secondary-button:focus-visible, .campaign-apply:focus-visible, .campaign-reset:focus-visible, .campaign-value:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
 .brand {
   display: flex;
@@ -252,3 +264,10 @@ body.ads-expanded .campaign-value { height: 32px; padding: 5px; font-size: 11px;
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
 }
+
+/* VI | EN language switch, top right of the header. */
+.lang-switch { display: inline-flex; flex: none; margin-left: auto; align-self: flex-start; border: 1px solid var(--control-line); }
+.lang-switch button { min-width: 34px; min-height: 26px; padding: 0 8px; border: 0; border-radius: 0; background: var(--panel); color: var(--muted); cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; }
+.lang-switch button + button { border-left: 1px solid var(--control-line); }
+.lang-switch button[aria-pressed="true"] { background: var(--banana); color: var(--ink); }
+.lang-switch button:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }

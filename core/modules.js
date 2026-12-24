@@ -1,11 +1,12 @@
 (() => {
   // Single source of truth for the scripts injected into authorised pages, in load order.
   // A new module adds its entry here; core files always load first.
-  const CORE_CONTENT = ["core/content/site-access.js"];
+  const CORE_CONTENT = ["core/i18n.js", "core/content/site-access.js"];
   const MODULES = [
     {
       id: "text-editor",
       content: [
+        "modules/text-editor/i18n.js",
         "modules/text-editor/storage/rules.js",
         "modules/text-editor/content/text-overlay.js",
         "modules/text-editor/content/element-picker.js",

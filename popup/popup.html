@@ -12,89 +12,103 @@
         <img class="brand-mark" src="../icons/banana-one.svg" alt="">
         <div>
           <h1>Banana One</h1>
-          <p class="brand-note">One extension. Endless possibilities.</p>
+          <p class="brand-note" data-i18n="brand.slogan">One extension. Endless possibilities.</p>
+        </div>
+        <div class="lang-switch" role="group" data-i18n-aria-label="lang.switch" aria-label="Ngôn ngữ">
+          <button type="button" data-lang-option="vi" aria-pressed="true">VI</button><button type="button" data-lang-option="en" aria-pressed="false">EN</button>
         </div>
       </header>
       <section id="unlock-panel" class="unlock-panel" aria-labelledby="unlock-title">
-        <h2 id="unlock-title">Mở khóa extension</h2>
-        <p>Nhập mật khẩu để sử dụng các tab.</p>
+        <h2 id="unlock-title" data-i18n="unlock.title">Mở khóa extension</h2>
+        <p data-i18n="unlock.hint">Nhập mật khẩu để sử dụng các chức năng.</p>
         <form id="unlock-form">
-          <label for="unlock-password">Mật khẩu</label>
+          <label for="unlock-password" data-i18n="unlock.password">Mật khẩu</label>
           <input id="unlock-password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-          <button id="unlock-submit" type="submit">Mở khóa</button>
+          <button id="unlock-submit" type="submit" data-i18n="unlock.submit">Mở khóa</button>
         </form>
         <p id="unlock-error" role="status" aria-live="polite"></p>
       </section>
-      <nav class="tabs" role="tablist" aria-label="Extension sections">
-        <button id="basic-tab" class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="basic-panel">Cơ bản</button>
-        <button id="ads-tab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="ads-panel">FB Ads</button>
-        <button id="messenger-tab" class="tab" type="button" role="tab" aria-selected="false" aria-controls="messenger-panel">Messenger CRM</button>
+      <nav id="feature-menu" class="feature-menu" data-i18n-aria-label="menu.label" aria-label="Chức năng">
+        <button id="menu-basic" class="menu-item" type="button" data-panel="basic">
+          <span class="menu-text"><strong data-i18n="basic.menuTitle">Sửa chữ trên trang</strong><small data-i18n="basic.menuDesc"></small></span>
+          <span class="menu-chevron" aria-hidden="true">›</span>
+        </button>
+        <button id="menu-ads" class="menu-item" type="button" data-panel="ads">
+          <span class="menu-text"><strong data-i18n="ads.menuTitle">FB Ads</strong><small data-i18n="ads.menuDesc"></small></span>
+          <span class="menu-chevron" aria-hidden="true">›</span>
+        </button>
+        <button id="menu-messenger" class="menu-item" type="button" data-panel="messenger">
+          <span class="menu-text"><strong data-i18n="crm.menuTitle">Messenger CRM</strong><small data-i18n="crm.menuDesc"></small></span>
+          <span class="menu-chevron" aria-hidden="true">›</span>
+        </button>
       </nav>
+      <div id="feature-header" class="feature-header" hidden>
+        <button id="back-button" class="back-button" type="button" data-i18n="menu.back" data-i18n-aria-label="menu.backLabel">‹ Quay lại</button>
+        <h2 id="feature-title"></h2>
+      </div>
       <section class="site-access" aria-labelledby="site-access-title">
-        <h2 id="site-access-title">Quyền website</h2>
-        <p id="site-access-status" role="status" aria-live="polite">Đang xác định trang hiện tại…</p>
-        <button id="site-access-button" class="secondary-button" type="button" disabled>Cho phép website</button>
+        <h2 id="site-access-title" data-i18n="site.title">Quyền website</h2>
+        <p id="site-access-status" role="status" aria-live="polite" data-i18n="site.detecting"></p>
+        <button id="site-access-button" class="secondary-button" type="button" disabled data-i18n="site.allow">Cho phép website</button>
       </section>
-      <section id="basic-panel" class="tab-panel" role="tabpanel" aria-labelledby="basic-tab">
-        <section class="page-context" aria-label="Current page">
+      <section id="basic-panel" class="tab-panel" aria-labelledby="feature-title" hidden>
+        <section class="page-context" data-i18n-aria-label="basic.currentPage">
           <span class="context-dot" aria-hidden="true"></span>
-          <span id="page-name">Current page</span>
+          <span id="page-name" data-i18n="basic.currentPage"></span>
           <span id="rule-count" class="rule-count"></span>
         </section>
-        <button id="edit"><span>Edit page text</span><kbd>Ctrl ⇧ E</kbd></button>
+        <button id="edit"><span data-i18n="basic.edit"></span><kbd>Ctrl ⇧ E</kbd></button>
         <p id="status" data-edit-limit-status role="status" aria-live="polite"></p>
         <div class="section-heading">
-          <h2>Saved edits</h2>
+          <h2 data-i18n="basic.savedHeading"></h2>
           <span id="saved-count">0</span>
         </div>
         <ul id="rules"></ul>
-        <p id="empty">No saved edits on this page yet.</p>
+        <p id="empty" data-i18n="basic.empty"></p>
       </section>
-      <section id="ads-panel" class="tab-panel ads-panel" role="tabpanel" aria-labelledby="ads-tab" hidden>
+      <section id="ads-panel" class="tab-panel ads-panel" aria-labelledby="feature-title" hidden>
         <div class="ads-heading">
           <div>
-            <h2>Chiến dịch</h2>
-            <p>Đọc từ bảng Ads Manager đang mở</p>
+            <h2 data-i18n="ads.heading"></h2>
+            <p data-i18n="ads.sub"></p>
           </div>
           <div class="ads-heading-actions">
-            <button id="expand-ads-table" class="secondary-button" type="button" aria-controls="ads-table-scroll" aria-expanded="false">Mở rộng bảng</button>
-            <button id="scan-campaigns" class="secondary-button" type="button">Quét lại</button>
+            <button id="expand-ads-table" class="secondary-button" type="button" aria-controls="ads-table-scroll" aria-expanded="false" data-i18n="ads.expand"></button>
+            <button id="scan-campaigns" class="secondary-button" type="button" data-i18n="ads.rescan"></button>
           </div>
         </div>
-        <p class="ads-local-note">Chỉ thay đổi phần hiển thị trên trình duyệt này. Số liệu, ngân sách và chiến dịch trên Meta không thay đổi.</p>
+        <p class="ads-local-note" data-i18n="ads.note"></p>
         <p id="ads-status" data-edit-limit-status role="status" aria-live="polite"></p>
         <div id="ads-table-scroll" class="ads-table-scroll" hidden>
           <table class="ads-table">
             <thead>
               <tr>
-                <th scope="col">Chiến dịch</th>
-                <th scope="col">Kết quả</th>
-                <th scope="col">Chi phí trên mỗi kết quả</th>
-                <th scope="col">Ngân sách</th>
-                <th scope="col">Số tiền đã chi tiêu</th>
-                <th scope="col">Lượt hiển thị</th>
-                <th scope="col">Người tiếp cận</th>
-                <th scope="col">Thao tác</th>
+                <th scope="col" data-i18n="ads.col.campaign"></th>
+                <th scope="col" data-i18n="ads.col.results"></th>
+                <th scope="col" data-i18n="ads.col.costPerResult"></th>
+                <th scope="col" data-i18n="ads.col.budget"></th>
+                <th scope="col" data-i18n="ads.col.amountSpent"></th>
+                <th scope="col" data-i18n="ads.col.impressions"></th>
+                <th scope="col" data-i18n="ads.col.reach"></th>
+                <th scope="col" data-i18n="ads.col.actions"></th>
               </tr>
             </thead>
             <tbody id="campaign-rows"></tbody>
           </table>
         </div>
-        <p id="ads-empty">Mở trang Campaigns trong Ads Manager, rồi nhấn “Quét lại”. Chỉ các dòng hiện được tải trong bảng mới xuất hiện.</p>
+        <p id="ads-empty" data-i18n="ads.emptyHint"></p>
       </section>
-      <section id="messenger-panel" class="tab-panel messenger-panel" data-site-independent role="tabpanel" aria-labelledby="messenger-tab" hidden>
-        <div class="ads-heading">
-          <div>
-            <h2>Messenger CRM</h2>
-            <p>Lưu danh sách khách đã nhắn tin vào CRM của bạn</p>
-          </div>
-        </div>
+      <section id="messenger-panel" class="tab-panel messenger-panel" data-site-independent aria-labelledby="feature-title" hidden>
         <p id="messenger-status" role="status" aria-live="polite"></p>
-        <button id="open-messenger-dashboard" class="secondary-button" type="button">Mở Messenger CRM</button>
-        <p class="ads-local-note">Chỉ gửi tên khách, Messenger ID, link hội thoại và mốc tin nhắn cuối tới backend bạn cấu hình. Không đọc nội dung tin nhắn.</p>
+        <button id="open-messenger-dashboard" class="secondary-button" type="button" data-i18n="crm.open"></button>
+        <p class="ads-local-note" data-i18n="crm.privacyNote"></p>
       </section>
-      <footer class="privacy-link"><a href="https://gist.github.com/weiyuanwen/feb18d68a5affc5397aa0278d831c6c3" target="_blank" rel="noopener noreferrer">Chính sách quyền riêng tư</a></footer>
+      <footer class="privacy-link"><a href="https://gist.github.com/weiyuanwen/feb18d68a5affc5397aa0278d831c6c3" target="_blank" rel="noopener noreferrer" data-i18n="privacy">Chính sách quyền riêng tư</a></footer>
     </main>
+    <script src="../core/i18n.js"></script>
+    <script src="../modules/text-editor/i18n.js"></script>
+    <script src="../modules/fb-ads/i18n.js"></script>
+    <script src="../modules/messenger-crm/i18n.js"></script>
     <script src="../core/modules.js"></script>
     <script src="../core/site-access.js"></script>
     <script src="../core/access-session.js"></script>
