@@ -282,12 +282,7 @@ BananaI18n.onChange(() => {
   status("");
 });
 
-// The dashboard follows the popup's password unlock; locked, it shows nothing from the CRM.
 (async () => {
-  if (!await BananaAccess.isUnlocked()) {
-    document.body.classList.add("is-locked");
-    return;
-  }
   const settings = await BananaMessengerSettings.get();
   accountInput.value = settings.accountName;
   apiBaseInput.value = settings.apiBase;

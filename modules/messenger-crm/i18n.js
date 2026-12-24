@@ -7,7 +7,6 @@ BananaI18n.add({
     "crm.open": "Mở Messenger CRM",
     "crm.privacyNote": "Chỉ gửi tên khách, Messenger ID, link hội thoại và mốc tin nhắn cuối tới backend bạn cấu hình. Không đọc nội dung tin nhắn.",
 
-    "crm.locked": "Mở popup Banana One và nhập mật khẩu để dùng Messenger CRM, rồi tải lại trang này.",
     "crm.disconnected": "Chưa kết nối",
     "crm.connected": "CRM đã kết nối",
     "crm.settingsSaved": "Cấu hình đã lưu",
@@ -89,7 +88,6 @@ BananaI18n.add({
     "crm.open": "Open Messenger CRM",
     "crm.privacyNote": "Only contact names, Messenger IDs, conversation links and last-message times are sent to the backend you configure. Message content is never read.",
 
-    "crm.locked": "Open the Banana One popup and enter the password to use Messenger CRM, then reload this page.",
     "crm.disconnected": "Not connected",
     "crm.connected": "CRM connected",
     "crm.settingsSaved": "Settings saved",

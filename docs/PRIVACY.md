@@ -1,22 +1,26 @@
 # Banana One Privacy Policy
 
-Effective December 15, 2026
+Effective December 24, 2026
 
-Banana One lets you replace text displayed on websites in your own browser and restore those replacements after reload. The FB Ads tab reads visible campaign fields in Meta Ads Manager and can change their local display. It does not change Meta account data, budgets, or campaigns.
+Banana One is a set of sales and advertising tools for businesses on Facebook and Zalo. It lets you replace text displayed on Facebook and Zalo pages in your own browser, adjust the local display of visible campaign fields in Meta Ads Manager, and save the list of people who messaged your Facebook Page or profile to a CRM backend that you configure.
 
 ## Data handled
 
-When you grant access to a website, the extension can read the page content needed to select text and restore your edits. For FB Ads, it reads the visible campaign name, results, cost per result, budget, amount spent, impressions and reach, and campaign and ad account identifiers when available.
+The extension only runs on Facebook and Zalo pages you authorize. On those pages it can read the page content needed for each feature:
 
-The extension stores authorized website origins, page URLs (including query strings), selected original and replacement text, element selectors, edit counts, and saved campaign overrides in Chrome's local extension storage. These values may include sensitive information from the pages you choose. The temporary popup unlock expiry is stored in Chrome's session storage and is cleared when the browser restarts or the extension is reloaded. The entered passcode is checked locally and is not stored as entered.
+- **Text editing:** the text you select and the information needed to find it again.
+- **FB Ads:** the visible campaign name, results, cost per result, budget, amount spent, impressions and reach, plus campaign and ad account identifiers when available.
+- **Messenger CRM:** from the Messenger conversation list, each contact's display name, Messenger conversation ID, conversation link, and the relative time label of the last message (for example "5 weeks ago"), which is converted into an approximate date. It also reads the name of the Facebook profile you are using, to confirm it matches the profile you entered. It does not read or store message content.
+
+The extension stores authorized website origins, page URLs (including query strings), selected original and replacement text, element selectors, edit counts, saved campaign overrides, your language choice, and the Messenger CRM settings (backend address, access token and profile name) in Chrome's local extension storage. These values may include sensitive information from the pages you choose.
 
 ## Use and sharing
 
-The data is used to display, save and restore edits and manage website access. The extension does not send this data to the developer or to third parties, use analytics, or sell user data. It does not use browsing data for advertising. Its use of data is limited to the editing features described above.
+Text edits, campaign overrides and settings stay in your browser. Messenger CRM sends the contact data listed above, together with the access token and profile name, only to the backend address you enter in its settings, which is normally your own business's CRM, and only when you run a scan or after your first scan when Messenger opens. Banana One's developer does not receive this data. The extension does not use analytics, does not sell user data, and does not use browsing data for advertising. Its use of data is limited to the features described above.
 
 ## Control and deletion
 
-You can remove saved text edits in the popup, reset a campaign in the FB Ads tab, and revoke a website's access in the popup or Chrome's extension settings. Revoking access stops future page processing for that site. To delete all locally stored extension data, remove the extension in Chrome. Chrome also clears session storage when the extension is reloaded or the browser restarts.
+You can remove saved text edits in the popup, reset a campaign in the FB Ads tab, and revoke a website's access in Chrome's extension settings (Details → Site access). Revoking access to facebook.com also stops Messenger scanning. Clearing the Messenger CRM settings stops data from being sent. Contacts already sent to your backend are kept under that backend's own policies. To delete all locally stored extension data, remove the extension in Chrome.
 
 ## Contact
 

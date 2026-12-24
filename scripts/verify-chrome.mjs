@@ -117,29 +117,34 @@ try {
   const fixture = await page(fixtureUrl);
   await new Promise((done) => setTimeout(done, 600));
   console.log('Popup title:', await evaluate(popup, 'document.title'));
-  // Popup shell: a live unlock session opens on the feature menu; choosing a feature shows only it, Back returns.
-  await evaluate(popup, `chrome.storage.session.set({'tamplebanana.access.expiresAt': Date.now() + 600000})`);
+  // Popup shell: opens straight on the feature menu (no password); choosing a feature shows only it, Back returns.
   await call('Page.reload', {}, popup);
   await new Promise((done) => setTimeout(done, 600));
   const shell = await evaluate(popup, `(() => {
     const items = [...document.querySelectorAll('.menu-item')];
     const menu = document.querySelector('#feature-menu');
     const visible = () => [...document.querySelectorAll('.tab-panel')].filter((panel) => !panel.hidden).map((panel) => panel.id);
-    const result = { unlocked: document.body.classList.contains('is-unlocked'), items: items.map((item) => item.id), menu: !menu.hidden, initial: visible() };
+    const result = { noPassword: !document.querySelector('input[type=password]') && getComputedStyle(menu).display !== 'none', items: items.map((item) => item.id), menu: !menu.hidden, initial: visible() };
     items.at(-1).click();
     Object.assign(result, { opened: visible(), menuAfterOpen: !menu.hidden, title: document.querySelector('#feature-title').textContent, focus: document.activeElement.id });
     document.querySelector('#back-button').click();
     Object.assign(result, { back: visible(), menuAfterBack: !menu.hidden, focusBack: document.activeElement.id });
     items[0].click();
+    const siteAccess = document.querySelector('.site-access');
+    result.siteAccessBefore = getComputedStyle(siteAccess).display !== 'none';
+    document.body.classList.add('site-authorized');
+    result.siteAccessAuthorized = getComputedStyle(siteAccess).display !== 'none';
+    document.body.classList.remove('site-authorized');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     result.escape = visible();
     return result;
   })()`);
-  if (!shell.unlocked || shell.items.length !== 3 || !shell.menu || shell.initial.length || shell.opened.join() !== 'messenger-panel' || shell.menuAfterOpen
-    || !shell.title || shell.focus !== 'back-button' || shell.back.length || !shell.menuAfterBack || shell.focusBack !== shell.items.at(-1) || shell.escape.length) {
+  if (!shell.noPassword || shell.items.length !== 3 || !shell.menu || shell.initial.length || shell.opened.join() !== 'messenger-panel' || shell.menuAfterOpen
+    || !shell.title || shell.focus !== 'back-button' || shell.back.length || !shell.menuAfterBack || shell.focusBack !== shell.items.at(-1) || shell.escape.length
+    || !shell.siteAccessBefore || shell.siteAccessAuthorized) {
     throw Error('Popup menu failed: ' + JSON.stringify(shell));
   }
-  console.log('Popup menu:', shell.items.join(', '), '- opens one feature, Back and Escape return to the menu');
+  console.log('Popup menu:', shell.items.join(', '), '- opens one feature, Back and Escape return to the menu; site access hidden once allowed');
   const english = await evaluate(popup, `(async () => {
     const rawKeys = [...document.querySelectorAll('body *')].filter((el) => !el.children.length && /^[a-z]+(\\.[a-zA-Z]+)+$/.test(el.textContent.trim())).map((el) => el.textContent.trim());
     const before = document.querySelector('#menu-basic strong').textContent;
@@ -274,11 +279,7 @@ try {
   if (dashboardLang.english.rawKeys.length || dashboardLang.english.title !== 'Messenger contacts' || dashboardLang.vietnamese !== 'Khách Messenger' || !dashboardLang.page.startsWith('Trang')
     || popupFollowed !== 'Sửa chữ trên trang') throw Error('Dashboard language failed: ' + JSON.stringify({ dashboardLang, popupFollowed }));
   console.log('Language: dashboard opened in English; switching it to VI also switched the popup');
-  await evaluate(dashboard, `chrome.storage.session.remove(BananaAccess.KEY)`);
-  await call('Page.reload', {}, dashboard);
-  await new Promise((done) => setTimeout(done, 500));
-  if (!await evaluate(dashboard, `document.body.classList.contains('is-locked') && document.querySelectorAll('#contacts-body tr:not(.empty)').length === 0`)) throw Error('Dashboard ignored the popup lock');
-  console.log('Messenger dashboard: CRM list rendered when unlocked, hidden when locked');
+  console.log('Messenger dashboard: CRM list rendered');
 } finally {
   socket?.close();
   browser.kill();

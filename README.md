@@ -21,9 +21,7 @@ The popup shows the active site and the number of saved edits for that page. Use
 
 Applying an edited saved replacement updates the current page immediately when the target still matches uniquely. The updated value is stored for the next reload as well.
 
-The popup unlock lasts 30 minutes from successful password entry. Closing and reopening the popup does not restart that timer; after it expires, the feature menu and the Messenger CRM dashboard require the password again. Restarting Chrome or reloading the extension also clears the temporary unlock session.
-
-After unlocking, choose **Cho phép website** to grant access to the current website (Facebook and Zalo only). Banana registers its scripts only for sites you authorize. Use **Thu hồi quyền website** to revoke access. Existing saved edits remain in local storage until removed.
+Open the popup, choose a feature, then choose **Cho phép website** to grant access to the current website (Facebook and Zalo only). Banana registers its scripts only for sites you authorize. Once allowed, the section is hidden and the site stays allowed; to revoke it, remove the site under Banana One → Details → Site access in `chrome://extensions`. Existing saved edits remain in local storage until removed.
 
 The FB Ads tab changes only local browser display. It does not update Meta campaigns, budgets or account data.
 
@@ -43,10 +41,10 @@ Basic and FB Ads share a limit of 30 successful Apply actions. The count starts 
 
 Plain scripts with no build step. Each feature lives in its own folder and shares code through `globalThis` namespaces.
 
-- `core/`: shared code: the message router (`BananaRouter`), the content-script registry (`core/modules.js`, the single place that lists each module's page scripts in load order), site access limited to Facebook/Zalo (`BananaSites`), the edit limit, and the unlock session.
+- `core/`: shared code: the message router (`BananaRouter`), the content-script registry (`core/modules.js`, the single place that lists each module's page scripts in load order), site access limited to Facebook/Zalo (`BananaSites`), the edit limit, and the language engine (`core/i18n.js`).
 - `modules/text-editor/`, `modules/fb-ads/`, `modules/messenger-crm/`: each has `background.js` (its message handlers), `popup-panel.js` (its view in the popup), and its page scripts under `content/`. Messenger CRM also has `services/` (settings and the CRM API client) and `dashboard/`.
 - Language: Vietnamese (default) or English, switched with **VI | EN** at the top right of the popup or the dashboard; the choice applies everywhere, including the in-page editor. `core/i18n.js` holds the engine and shared strings; each module keeps its own strings in `modules/<name>/i18n.js`. Markup uses `data-i18n="key"` (plus `data-i18n-placeholder`, `-aria-label`, `-title`); code calls `BananaI18n.t("key", { name })`.
-- `popup/`: shell only: password unlock, the feature menu (choose a feature to open it, **‹ Quay lại** or Escape to return), site access.
+- `popup/`: shell only: the feature menu (choose a feature to open it, **‹ Quay lại** or Escape to return), site access.
 
 To add a module (for example Zalo): create `modules/<name>/`, add its page scripts to `core/modules.js`, import its `background.js` in `background/service-worker.js`, add its menu item (`data-panel="<name>"`), panel and script tags to `popup/popup.html`, and put its Vietnamese and English strings in `modules/<name>/i18n.js`.
 
