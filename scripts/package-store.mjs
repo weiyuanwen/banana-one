@@ -11,7 +11,7 @@ const temporaryZip = join(stage, 'package.zip');
 const payload = join(stage, 'payload');
 try {
   mkdirSync(payload);
-  for (const entry of ['manifest.json', 'popup', 'storage', 'content', 'background']) {
+  for (const entry of ['manifest.json', 'popup', 'core', 'modules', 'background']) {
     cpSync(join(root, entry), join(payload, entry), { recursive: true,
       filter: (source) => !source.includes('/.') && (!/\.[^/]+$/.test(source) || /\.(js|html|css|json)$/.test(source)) });
   }
@@ -20,7 +20,7 @@ try {
   for (const path of [manifest.action.default_popup, manifest.background.service_worker, ...Object.values(manifest.icons)]) {
     if (!existsSync(join(payload, path))) throw Error(`Missing package file: ${path}`);
   }
-  execFileSync('zip', ['-q', '-r', temporaryZip, 'manifest.json', 'popup', 'storage', 'content', 'background', 'icons'], { cwd: payload });
+  execFileSync('zip', ['-q', '-r', temporaryZip, 'manifest.json', 'popup', 'core', 'modules', 'background', 'icons'], { cwd: payload });
   execFileSync('unzip', ['-t', '-q', temporaryZip]);
   mkdirSync(resolve(output, '..'), { recursive: true });
   renameSync(temporaryZip, output);

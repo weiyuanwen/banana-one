@@ -1,6 +1,6 @@
 (() => {
   const KEY = "banana.authorizedSites.v1";
-  const FILES = ["content/site-access.js", "storage/rules.js", "storage/ads-overrides.js", "content/text-overlay.js", "content/element-picker.js", "content/text-editor.js", "content/apply-saved-rules.js", "content/campaign-scanner.js", "content/content-script.js"];
+  const FILES = BananaModules.contentFiles();
 
   function siteForUrl(value) {
     try {

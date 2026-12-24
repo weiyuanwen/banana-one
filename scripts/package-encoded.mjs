@@ -13,7 +13,7 @@ const output = join(root, "dist", `banana-one-${manifest.version}-encode`);
 const stage = mkdtempSync(join(tmpdir(), "banana-encode-"));
 const payload = join(stage, "extension");
 const backup = join(stage, "backup");
-const entries = ["manifest.json", "popup", "storage", "content", "background", "icons"];
+const entries = ["manifest.json", "popup", "core", "modules", "background", "icons"];
 
 async function minifyScripts(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -39,7 +39,7 @@ try {
   const sourceZip = join(stage, "source.zip");
   execFileSync("zip", ["-q", "-r", sourceZip, ...entries], { cwd: payload });
 
-  for (const entry of ["popup", "storage", "content", "background"]) {
+  for (const entry of ["popup", "core", "modules", "background"]) {
     await minifyScripts(join(payload, entry));
   }
   mkdirSync(join(root, "dist"), { recursive: true });

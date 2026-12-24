@@ -12,5 +12,11 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes[key]) update(changes[key].newValue);
   });
+  // The service worker pings before injecting, so scripts are not injected twice into one page.
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message.type !== "BANANA_PING") return;
+    ready.then(() => sendResponse({ ok: true }));
+    return true;
+  });
   globalThis.BananaSiteAccess = { ready, isAllowed: () => allowed };
 })();

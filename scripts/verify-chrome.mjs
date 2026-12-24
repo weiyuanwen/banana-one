@@ -36,7 +36,7 @@ const adsOrigin = `https://facebook.com:${adsServer.address().port}`;
 // copy with only the fixture origin pregranted, while loading the real manifest
 // separately to check that it is accepted without any host access.
 const build = mkdtempSync(join(tmpdir(), 'banana-fixture-build-'));
-for (const entry of ['manifest.json', 'popup', 'storage', 'content', 'background', 'icons']) cpSync(resolve(entry), join(build, entry), { recursive: true });
+for (const entry of ['manifest.json', 'popup', 'core', 'modules', 'background', 'icons']) cpSync(resolve(entry), join(build, entry), { recursive: true });
 const manifest = JSON.parse(readFileSync(join(build, 'manifest.json'), 'utf8'));
 manifest.host_permissions = [origin + '/*', adsOrigin + '/*'];
 writeFileSync(join(build, 'manifest.json'), JSON.stringify(manifest));
@@ -91,6 +91,22 @@ try {
   const fixture = await page(fixtureUrl);
   await new Promise((done) => setTimeout(done, 600));
   console.log('Popup title:', await evaluate(popup, 'document.title'));
+  // Popup shell: a live unlock session shows every module tab, and arrow keys wrap across all of them.
+  await evaluate(popup, `chrome.storage.session.set({'tamplebanana.access.expiresAt': Date.now() + 600000})`);
+  await call('Page.reload', {}, popup);
+  await new Promise((done) => setTimeout(done, 600));
+  const shell = await evaluate(popup, `(() => {
+    const tabs = [...document.querySelectorAll('[role=tab]')];
+    const visible = () => [...document.querySelectorAll('[role=tabpanel]')].filter((panel) => !panel.hidden).map((panel) => panel.id);
+    const result = { unlocked: document.body.classList.contains('is-unlocked'), tabs: tabs.map((tab) => tab.id) };
+    tabs.at(-1).click();
+    result.last = visible();
+    tabs.at(-1).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    result.wrapped = visible();
+    return result;
+  })()`);
+  if (!shell.unlocked || shell.tabs.length < 2 || shell.last.length !== 1 || shell.wrapped[0] !== 'basic-panel') throw Error('Popup shell failed: ' + JSON.stringify(shell));
+  console.log('Popup shell: unlocked, tabs', shell.tabs.join(', '), '- arrow keys wrap');
   console.log('Initially registered scripts:', (await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).length);
   console.log('Fixture permission pregranted:', await evaluate(popup, `chrome.permissions.contains({origins:[${JSON.stringify(origin + '/*')}]})`));
   const tabs = await evaluate(popup, 'chrome.tabs.query({})');

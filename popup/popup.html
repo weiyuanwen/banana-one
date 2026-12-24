@@ -41,7 +41,7 @@
           <span id="rule-count" class="rule-count"></span>
         </section>
         <button id="edit"><span>Edit page text</span><kbd>Ctrl ⇧ E</kbd></button>
-        <p id="status" role="status" aria-live="polite"></p>
+        <p id="status" data-edit-limit-status role="status" aria-live="polite"></p>
         <div class="section-heading">
           <h2>Saved edits</h2>
           <span id="saved-count">0</span>
@@ -61,7 +61,7 @@
           </div>
         </div>
         <p class="ads-local-note">Chỉ thay đổi phần hiển thị trên trình duyệt này. Số liệu, ngân sách và chiến dịch trên Meta không thay đổi.</p>
-        <p id="ads-status" role="status" aria-live="polite"></p>
+        <p id="ads-status" data-edit-limit-status role="status" aria-live="polite"></p>
         <div id="ads-table-scroll" class="ads-table-scroll" hidden>
           <table class="ads-table">
             <thead>
@@ -83,9 +83,12 @@
       </section>
       <footer class="privacy-link"><a href="https://gist.github.com/weiyuanwen/feb18d68a5affc5397aa0278d831c6c3" target="_blank" rel="noopener noreferrer">Chính sách quyền riêng tư</a></footer>
     </main>
-    <script src="../storage/rules.js"></script>
-    <script src="../storage/ads-overrides.js"></script>
-    <script src="../storage/site-access.js"></script>
+    <script src="../core/modules.js"></script>
+    <script src="../core/site-access.js"></script>
+    <script src="../modules/text-editor/storage/rules.js"></script>
+    <script src="../modules/fb-ads/storage/ads-overrides.js"></script>
     <script src="popup.js"></script>
+    <script src="../modules/text-editor/popup-panel.js"></script>
+    <script src="../modules/fb-ads/popup-panel.js"></script>
   </body>
 </html>

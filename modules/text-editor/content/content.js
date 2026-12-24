@@ -1,9 +1,5 @@
 (() => {
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (message.type === "BANANA_PING") {
-      BananaSiteAccess.ready.then(() => sendResponse({ ok: true }));
-      return true;
-    }
     if (!BananaSiteAccess.isAllowed()) return;
     if (message.type === "SHOW_EDIT_LIMIT") globalThis.TampleEditor.showLimit();
     if (message.type === "START_PICKER") globalThis.TamplePicker.start();
