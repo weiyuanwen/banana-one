@@ -30,5 +30,20 @@
     return request(settings, "/messenger/contacts?" + query);
   }
 
-  globalThis.BananaCrmApi = { syncBatch, listContacts };
+  function listUnsent(settings, { page = 1, perPage = 20, since, until } = {}) {
+    const query = new URLSearchParams({ facebook_account_name: settings.accountName, page: String(page), per_page: String(perPage), unsent_only: "1" });
+    if (since) query.set("last_message_from", since);
+    if (until) query.set("last_message_to", until);
+    return request(settings, "/messenger/contacts?" + query);
+  }
+
+  function markSent(settings, conversationId, attemptId) {
+    return request(settings, "/messenger/contacts/" + conversationId + "/mark-sent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ facebook_account_name: settings.accountName, attempt_id: attemptId })
+    });
+  }
+
+  globalThis.BananaCrmApi = { syncBatch, listContacts, listUnsent, markSent };
 })();

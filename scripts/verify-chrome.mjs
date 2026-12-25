@@ -40,6 +40,7 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 const messengerPage = `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"Test Shop","USER_ID":"1"}]}</script>`
   + `<div role="grid" aria-label="Đoạn chat"><div>${messengerRow('111', 'Khách A', '5 tuần trước')}${messengerRow('222', 'Khách B', '2 giờ trước')}</div></div>`;
 const crmRequests = [];
+const sentIds = new Set();
 const crmServer = createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, accept');
@@ -50,8 +51,13 @@ const crmServer = createServer((req, res) => {
   req.on('data', (chunk) => { body += chunk; });
   req.on('end', () => {
     crmRequests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body: body ? JSON.parse(body) : null });
+    if (req.method === 'POST' && /\/mark-sent$/.test(req.url)) {
+      sentIds.add(req.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1]);
+      return res.end(JSON.stringify({ sent_count: 1, last_sent_at: new Date().toISOString() }));
+    }
     if (req.method === 'POST') return res.end(JSON.stringify({ created: JSON.parse(body).contacts.length, updated: 0 }));
-    const saved = crmRequests.filter((item) => item.method === 'POST').flatMap((item) => item.body.contacts);
+    let saved = crmRequests.filter((item) => item.method === 'POST' && !/\/mark-sent$/.test(item.url)).flatMap((item) => item.body.contacts);
+    if (req.url.includes('unsent_only=1')) saved = saved.filter((contact) => !sentIds.has(contact.conversation_id));
     res.end(JSON.stringify({ data: saved.map((contact) => ({ ...contact, phone: null, customer_name: null })), current_page: 1, last_page: 1, total: saved.length }));
   });
 });
@@ -302,6 +308,20 @@ try {
     throw Error('Messenger resume failed: ' + JSON.stringify({ autoDuring, resumed, resumePosts, progressLeft }));
   }
   console.log('Messenger: full scan resumed (skipped 1 saved), auto scan did not stop it, progress cleared at the end');
+
+  const crmSettings = { accountName: 'Test Shop', apiBase: crmApi + '/', token: 'verify-token' };
+  await evaluate(dashboard, `BananaCrmApi.listUnsent(${JSON.stringify(crmSettings)}, {page:1, perPage:10, since:'2026-01-01', until:'2026-12-31'})`);
+  const listUnsentReq = crmRequests.findLast((item) => item.method === 'GET' && item.url.includes('unsent_only=1'));
+  if (!listUnsentReq || !listUnsentReq.url.includes('last_message_from=2026-01-01') || !listUnsentReq.url.includes('last_message_to=2026-12-31')) {
+    throw Error('listUnsent request failed: ' + JSON.stringify(listUnsentReq));
+  }
+  await evaluate(dashboard, `BananaCrmApi.markSent(${JSON.stringify(crmSettings)}, '222', 'attempt-xyz')`);
+  const markSentReq = crmRequests.findLast((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url));
+  if (!markSentReq || !markSentReq.url.endsWith('/messenger/contacts/222/mark-sent') || markSentReq.authorization !== 'Bearer verify-token'
+    || JSON.stringify(markSentReq.body) !== JSON.stringify({ facebook_account_name: 'Test Shop', attempt_id: 'attempt-xyz' })) {
+    throw Error('markSent request failed: ' + JSON.stringify(markSentReq));
+  }
+  console.log('CRM API client: listUnsent filtered by unsent_only/date range, markSent posted to the mark-sent endpoint');
 } finally {
   socket?.close();
   browser.kill();
