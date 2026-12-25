@@ -203,7 +203,27 @@
     return summary({ ok: true, stopped: stopRequested, limited: Boolean(maxContacts) && contacts.size >= maxContacts });
   }
 
-  async function sendMessage(messageText, conversationId) {
+  function fileFromBase64(base64, mime, name) {
+    const bytes = atob(base64);
+    const array = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) array[i] = bytes.charCodeAt(i);
+    return new File([array], name, { type: mime });
+  }
+
+  // NOTE: the real Messenger signal for "the image finished attaching" is not known from this codebase — it must be
+  // found by hand against the live site before shipping. The fixed wait below is a placeholder, not a real detector.
+  async function attachImage({ base64, mime }) {
+    const input = document.querySelector('input[type="file"][accept*="image"]');
+    if (!input) return { ok: false, error: "attach-input-not-found" };
+    const transfer = new DataTransfer();
+    transfer.items.add(fileFromBase64(base64, mime, "banana-one-image"));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(800); // placeholder until the real live-Messenger attach signal is found; see note above
+    return input.files.length ? { ok: true } : { ok: false, error: "attachment-preview-timeout" };
+  }
+
+  async function sendMessage(messageText, conversationId, image) {
     const text = String(messageText || "").trim();
     if (!text) return { ok: false, error: "empty-message" };
     if (conversationId && location.pathname.replace(/\/$/, "") !== "/messages/t/" + conversationId) {
@@ -218,6 +238,10 @@
     composer.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
     if (composer.innerText.trim() !== text) return { ok: false, error: "message-entry-failed" };
     await wait(120);
+    if (image) {
+      const attached = await attachImage(image);
+      if (!attached.ok) return attached;
+    }
     const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(visible);
     const send = buttons.find((element) => /^(gửi|send)$/i.test((element.getAttribute("aria-label") || element.innerText || "").trim()));
     if (!send) return { ok: false, error: "send-button-not-found" };
@@ -252,7 +276,8 @@
       return;
     }
     if (message.type === "SEND_MESSENGER_MESSAGE") {
-      sendMessage(message.text, message.conversationId).then(sendResponse).catch(() => sendResponse({ ok: false, error: "send-failed" }));
+      sendMessage(message.text, message.conversationId, message.imageBase64 ? { base64: message.imageBase64, mime: message.imageMime } : null)
+        .then(sendResponse).catch(() => sendResponse({ ok: false, error: "send-failed" }));
       return true;
     }
   });

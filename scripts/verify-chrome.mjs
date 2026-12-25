@@ -37,8 +37,15 @@ const adsOrigin = `https://facebook.com:${adsServer.address().port}`;
 // relative last-message labels; plus a fake CRM API that answers CORS like the real backend.
 const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/${id}"><span dir="auto">${name}</span></a>`
   + `<div aria-label="Lựa chọn khác cho ${name}"></div><abbr aria-label="${label}"><span>${label}</span></abbr></div>`;
+// Composer + Send button + a hidden file input standing in for Messenger's real attach widget. The file input's
+// inline change listener setting document.title is a deterministic test signal only: the real live-Messenger
+// "image attached" signal is unknown from this codebase and must be found by hand against the real site before
+// shipping — this fixture only proves the DataTransfer/File wiring, not Messenger's actual preview markup.
+const messengerComposer = `<div contenteditable="true" role="textbox" aria-label="Nhắn tin"></div><button aria-label="Gửi">Gửi</button>`
+  + `<input type="file" accept="image/*" style="display:none" onchange="document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">`;
 const messengerPage = `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"Test Shop","USER_ID":"1"}]}</script>`
-  + `<div role="grid" aria-label="Đoạn chat"><div>${messengerRow('111', 'Khách A', '5 tuần trước')}${messengerRow('222', 'Khách B', '2 giờ trước')}</div></div>`;
+  + `<div role="grid" aria-label="Đoạn chat"><div>${messengerRow('111', 'Khách A', '5 tuần trước')}${messengerRow('222', 'Khách B', '2 giờ trước')}</div></div>`
+  + messengerComposer;
 const crmRequests = [];
 const sentIds = new Set();
 const crmServer = createServer((req, res) => {
@@ -322,6 +329,25 @@ try {
     throw Error('markSent request failed: ' + JSON.stringify(markSentReq));
   }
   console.log('CRM API client: listUnsent filtered by unsent_only/date range, markSent posted to the mark-sent endpoint');
+
+  // Image attachment: a 1x1 PNG attached to the composer before Send, and the text-only path left untouched by it.
+  // Navigate to a conversation-specific URL so sendMessage's conversationId check passes.
+  await call('Page.navigate', { url: adsOrigin + '/messages/t/222' }, messenger);
+  await new Promise((done) => setTimeout(done, 600));
+  const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+  const pngBytes = Buffer.from(pngBase64, 'base64').length;
+  const withImage = await evaluate(popup, `chrome.tabs.sendMessage(${messengerTab.id},${JSON.stringify({ type: 'SEND_MESSENGER_MESSAGE', text: 'Chào bạn', conversationId: '222', imageBase64: pngBase64, imageMime: 'image/png' })})`);
+  const afterImage = await evaluate(messenger, `({ composer: document.querySelector('[contenteditable="true"][role="textbox"]').textContent, title: document.title })`);
+  if (!withImage?.ok || afterImage.composer !== 'Chào bạn' || afterImage.title !== 'attached:' + pngBytes) {
+    throw Error('Messenger image attach failed: ' + JSON.stringify({ withImage, afterImage }));
+  }
+  const titleBeforeTextOnly = afterImage.title;
+  const textOnly = await evaluate(popup, `chrome.tabs.sendMessage(${messengerTab.id},${JSON.stringify({ type: 'SEND_MESSENGER_MESSAGE', text: 'Chào bạn', conversationId: '222' })})`);
+  const titleAfterTextOnly = await evaluate(messenger, 'document.title');
+  if (!textOnly?.ok || titleAfterTextOnly !== titleBeforeTextOnly) {
+    throw Error('Messenger text-only send unexpectedly touched the attach signal: ' + JSON.stringify({ textOnly, titleAfterTextOnly }));
+  }
+  console.log('Messenger: image attached to the composer before sending; text-only send leaves the attach signal untouched');
 } finally {
   socket?.close();
   browser.kill();
