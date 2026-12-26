@@ -26,9 +26,12 @@ let stopRequested = false;
 let running = false;
 // The true unsent count across every page (what loadBulkContacts gets from the server as result.total), tracked
 // separately from bulkContacts.length: bulkContacts only ever holds ONE page's worth of rows, so removeContactRow
-// must not use its length as the displayed total (that previously corrupted #bulk-recipient-count/#bulk-contact-count
+// must not use its length as the displayed total (that previously corrupted #bulk-contact-count
 // down to the current page size after the very first send).
 let bulkTotalUnsent = 0;
+// True while #bulk-status shows a run's halt/failure report. That report can name a contact at risk of a double send,
+// so a failing list reload (likely, if the backend being down caused the halt) must not replace it.
+let runWarningShown = false;
 
 function bulkStatus(message, kind) {
   bulkStatusBox.textContent = message;
@@ -39,20 +42,19 @@ function bulkStatus(message, kind) {
 // function here would silently overwrite dashboard.js's own loadContacts. Exported below as BananaBulkSend.loadContacts.
 // Settings read straight from storage (not the scan tab's form) since this tab has no settings fields of its own.
 async function loadBulkContacts(page) {
-  const settings = await BananaMessengerSettings.get();
-  if (!BananaMessengerSettings.isComplete(settings)) return;
-  bulkPrevButton.disabled = bulkNextButton.disabled = true;
   try {
+    const settings = await BananaMessengerSettings.get();
+    if (!BananaMessengerSettings.isComplete(settings)) return;
+    bulkPrevButton.disabled = bulkNextButton.disabled = true;
     const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE });
     bulkContacts = result.data;
     bulkCurrentPage = result.current_page;
     bulkLastPage = Math.max(1, result.last_page);
     bulkTotalUnsent = result.total;
     bulkContactCount.textContent = String(bulkTotalUnsent);
-    bulkRecipientCount.textContent = String(bulkTotalUnsent);
     renderBulkContacts();
   } catch (error) {
-    bulkStatus(errorMessage(error), "error");
+    if (!runWarningShown) bulkStatus(errorMessage(error), "error");
     renderBulkContacts();
   }
 }
@@ -115,7 +117,6 @@ function removeContactRow(conversationId) {
   bulkContacts.splice(index, 1);
   bulkTotalUnsent = Math.max(0, bulkTotalUnsent - 1);
   bulkContactCount.textContent = String(bulkTotalUnsent);
-  bulkRecipientCount.textContent = String(bulkTotalUnsent);
   renderBulkContacts();
 }
 
@@ -150,14 +151,16 @@ async function fetchBatch(count) {
 // Reports sentCount (how many repeats actually went out) separately from ok (whether every repeat succeeded):
 // if repeat 1 of 2 sent and repeat 2 failed, the contact still received one real message, so run() must still mark
 // it sent even though ok is false — a partial send is still a send, not a skip.
-async function sendAllRepeats(tabId, text, image, conversationId, repeats) {
+// Error "send-uncertain" means a message beyond sentCount may also have gone out: the content script clicked Send but
+// could not confirm it, or the tab reloaded/closed before answering (sendMessage rejects). Never throws.
+async function sendAllRepeats(tabId, text, image, conversationId, accountName, repeats) {
   let sentCount = 0;
   for (let i = 0; i < repeats; i++) {
     const result = await chrome.tabs.sendMessage(tabId, {
-      type: "SEND_MESSENGER_MESSAGE", text, conversationId,
+      type: "SEND_MESSENGER_MESSAGE", text, conversationId, accountName,
       imageBase64: image?.base64, imageMime: image?.mime
-    });
-    if (!result?.ok) return { ok: false, error: result?.error, sentCount };
+    }).catch(() => null);
+    if (!result?.ok) return { ok: false, error: result?.error || "send-uncertain", sentCount };
     sentCount++;
   }
   return { ok: true, sentCount };
@@ -178,59 +181,81 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
   if (running) return;
   running = true;
   stopRequested = false;
+  runWarningShown = false;
   bulkSendButton.disabled = true;
   bulkStopButton.hidden = false;
   bulkStopButton.disabled = false;
-  const settings = await BananaMessengerSettings.get();
   const failures = [];
+  const progress = (message) => { if (!stopRequested) bulkStatus(message); };
+  const fail = (key, vars) => {
+    failures.push(t(key, vars));
+    progress(failures.at(-1));
+  };
+  // The final status always names every contact that failed, however the run ended.
+  const report = (message, kind) => {
+    runWarningShown = kind === "error" || failures.length > 0;
+    bulkStatus(failures.length ? message + " " + t("crm.bulk.doneWithErrors", { count: failures.length, list: failures.join(" • ") }) : message,
+      runWarningShown ? "error" : kind);
+  };
   // Set right before the one call that can throw after a message has genuinely gone out (markSentWithRetry).
   // If it throws while this is set, the catch below knows the halt happened after a real send, not before one.
   let sentButUnmarked = null;
   try {
+    const settings = await BananaMessengerSettings.get();
     const queue = await fetchBatch(recipientCount);
     let sent = 0;
-    for (const contact of queue) {
+    for (const [index, contact] of queue.entries()) {
       if (stopRequested) break;
-      bulkStatus(t("crm.bulk.sending", { name: contact.contact_name, sent, total: queue.length }));
-      const tab = await chrome.tabs.create({ url: contact.conversation_url, active: true });
+      const name = contact.contact_name;
+      progress(t("crm.bulk.sending", { name, sent, total: queue.length }));
+      let tab = null;
       try {
-        await BananaMessengerDashboard.waitForMessengerTab(tab.id);
-        // tab (from tabs.create) is a snapshot from before navigation; its .url is still blank at this point,
-        // which makes ensureScanner's site check fail every time. Re-fetch the live tab for its real .url.
-        await BananaMessengerDashboard.ensureScanner(await chrome.tabs.get(tab.id));
-        const result = await sendAllRepeats(tab.id, text, image, contact.conversation_id, messagesPerContact);
-        if (result.sentCount === 0) {
-          failures.push({ name: contact.contact_name, error: result.error });
-          bulkStatus(t("crm.bulk.skip", { name: contact.contact_name, error: result.error }));
-          continue;
+        let result;
+        try {
+          tab = await chrome.tabs.create({ url: contact.conversation_url, active: true });
+          await BananaMessengerDashboard.waitForMessengerTab(tab.id);
+          // tab (from tabs.create) is a snapshot from before navigation; its .url is still blank at this point,
+          // which makes ensureScanner's site check fail every time. Re-fetch the live tab for its real .url.
+          await BananaMessengerDashboard.ensureScanner(await chrome.tabs.get(tab.id));
+          result = await sendAllRepeats(tab.id, text, image, contact.conversation_id, settings.accountName, messagesPerContact);
+        } catch (error) {
+          // sendAllRepeats never throws, so nothing was sent to this contact yet: skip it, not the whole run.
+          result = { ok: false, error: error.message, sentCount: 0 };
         }
-        // At least one repeat actually sent — track it even if a later repeat in this same batch failed
-        // (result.ok false): a partially-sent message is still a message that went out.
-        sentButUnmarked = contact;
-        await markSentWithRetry(settings, contact.conversation_id);
-        sentButUnmarked = null;
-        removeContactRow(contact.conversation_id);
-        sent++;
-        if (!result.ok) {
-          failures.push({ name: contact.contact_name, error: result.error, partial: true });
-          bulkStatus(t("crm.bulk.partial", { name: contact.contact_name, sentCount: result.sentCount, total: messagesPerContact, error: result.error }));
+        const uncertain = result.error === "send-uncertain";
+        if (result.sentCount === 0 && !uncertain) {
+          // No access to the site at all: every remaining contact would fail the same way.
+          if (result.error === "site-permission-required") throw new Error(result.error);
+          fail("crm.bulk.skip", { name, error: errorMessage(new Error(result.error)) });
+        } else {
+          // At least one repeat sent, or may have: track it as sent even if a later repeat failed. Wrongly treating it
+          // as unsent would message the same person again on the next run.
+          sentButUnmarked = contact;
+          await markSentWithRetry(settings, contact.conversation_id);
+          sentButUnmarked = null;
+          removeContactRow(contact.conversation_id);
+          sent++;
+          if (!result.ok) {
+            fail(uncertain ? "crm.bulk.uncertain" : "crm.bulk.partial",
+              { name, sentCount: result.sentCount, total: messagesPerContact, error: errorMessage(new Error(result.error)) });
+          }
         }
       } finally {
-        await chrome.tabs.remove(tab.id).catch(() => {});
+        if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
       }
-      if (stopRequested) break;
+      // Skipped contacts wait too: opening tabs back-to-back is what the delay exists to prevent.
+      if (stopRequested || index === queue.length - 1) break;
       await wait((delaySeconds + Math.random() * delaySeconds) * 1000);
     }
-    const doneMessage = t("crm.bulk.done", { sent, total: queue.length });
-    if (failures.length) bulkStatus(doneMessage + " " + t("crm.bulk.doneWithErrors", { count: failures.length }), "error");
-    else bulkStatus(doneMessage, "success");
+    if (stopRequested) report(t("crm.bulk.stopped", { sent, total: queue.length }));
+    else report(t("crm.bulk.done", { sent, total: queue.length }), "success");
   } catch (error) {
     // haltedAfterSend specifically names the double-send risk: it only fires when the error came from
     // markSentWithRetry itself (a message already went out for sentButUnmarked), not from an earlier failure
     // (e.g. fetchBatch) where no message was ever sent and the plain "halted" message is accurate instead.
-    bulkStatus(sentButUnmarked
-      ? t("crm.bulk.haltedAfterSend", { name: sentButUnmarked.contact_name, error: error.message })
-      : t("crm.bulk.halted", { error: error.message }), "error");
+    report(sentButUnmarked
+      ? t("crm.bulk.haltedAfterSend", { name: sentButUnmarked.contact_name, error: errorMessage(error) })
+      : t("crm.bulk.halted", { error: errorMessage(error) }), "error");
   } finally {
     running = false;
     bulkSendButton.disabled = false;
@@ -241,9 +266,23 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
   }
 }
 
-function stop() { stopRequested = true; }
+function stop() {
+  if (!running) return;
+  stopRequested = true;
+  bulkStopButton.disabled = true;
+  bulkStatus(t("crm.bulk.stopping"));
+}
 
-document.querySelector("#bulk-tab").addEventListener("click", () => showTab("bulk"));
+document.querySelector("#bulk-tab").addEventListener("click", () => {
+  showTab("bulk");
+  if (!running) loadBulkContacts(1);
+});
+// Leaving mid-run can strand a contact between "sent" and "marked sent".
+window.addEventListener("beforeunload", (event) => {
+  if (!running) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 bulkMessageText.addEventListener("input", renderPreview);
 bulkMessageImage.addEventListener("change", renderPreview);
 bulkPrevButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage - 1));
@@ -252,11 +291,13 @@ bulkSendButton.addEventListener("click", async () => {
   const text = bulkMessageText.value.trim();
   const file = bulkMessageImage.files[0];
   if (!text && !file) { bulkStatus(t("crm.sendEmpty"), "error"); bulkMessageText.focus(); return; }
-  const image = file ? await fileToImage(file) : null;
+  let image = null;
+  try { if (file) image = await fileToImage(file); }
+  catch { bulkStatus(t("crm.bulk.imageError"), "error"); return; }
   run({
     text,
     image,
-    recipientCount: bulkTotalUnsent,
+    recipientCount: Math.max(1, Math.floor(Number(bulkRecipientCount.value)) || 1),
     messagesPerContact: Math.max(1, Number(bulkMessagesPerContact.value) || 1),
     // 10s is the stated floor (also the #bulk-delay-seconds min="10" HTML hint): clamp here too, since a typed
     // value isn't otherwise enforced before it reaches run().

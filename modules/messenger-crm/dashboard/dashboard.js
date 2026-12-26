@@ -52,6 +52,8 @@ function showTab(name) {
 
 function errorMessage(error) {
   const text = (error && error.message) || "";
+  // Codes with a "crm.err.<code>" string of their own (the content script's send errors).
+  if (text && t("crm.err." + text) !== "crm.err." + text) return t("crm.err." + text);
   return text === "messenger-not-open" ? t("crm.err.notOpen")
     : text === "site-permission-required" ? t("crm.err.sitePermission")
       : text === "not-configured" ? t("crm.err.notConfigured")
@@ -146,12 +148,13 @@ function renderContacts() {
           type: "SEND_MESSENGER_MESSAGE",
           text,
           conversationId: contact.conversation_id
-        });
+        }).catch(() => ({ ok: false, error: "send-uncertain" }));
         if (!result || !result.ok) throw new Error((result && result.error) || "send-failed");
         status(t("crm.sendDone", { name: contact.contact_name }), "success");
         input.value = "";
-      } catch {
-        status(t("crm.sendFailed"), "error");
+      } catch (error) {
+        // "Not sent" would invite a second send when the message may in fact have gone out.
+        status(error.message === "send-uncertain" ? errorMessage(error) : t("crm.sendFailed"), "error");
       } finally {
         send.disabled = false;
       }

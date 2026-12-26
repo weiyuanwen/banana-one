@@ -83,7 +83,7 @@
         <div class="bulk-config">
           <label class="field"><span data-i18n="crm.bulk.messageLabel">Nội dung tin nhắn</span><textarea id="bulk-message-text" rows="6" data-i18n-placeholder="crm.bulk.messagePlaceholder"></textarea></label>
           <label class="field"><span data-i18n="crm.bulk.imageLabel">Ảnh đính kèm (tuỳ chọn)</span><input type="file" id="bulk-message-image" accept="image/*"></label>
-          <div class="bulk-stat"><span data-i18n="crm.bulk.recipients">Số người nhận</span><strong id="bulk-recipient-count">0</strong></div>
+          <label class="field"><span data-i18n="crm.bulk.recipients">Số người nhận</span><input type="number" id="bulk-recipient-count" min="1" value="1"></label>
           <label class="field"><span data-i18n="crm.bulk.perContact">Số tin nhắn mỗi khách</span><input type="number" id="bulk-messages-per-contact" min="1" value="1"></label>
           <label class="field"><span data-i18n="crm.bulk.delay">Khoảng nghỉ giữa các tin (giây)</span><input type="number" id="bulk-delay-seconds" min="10" value="10"></label>
           <button class="button primary" id="bulk-send-button"><span class="spark">✳</span> <span data-i18n="crm.bulk.send">Gửi hàng loạt</span></button>

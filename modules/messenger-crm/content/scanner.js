@@ -223,18 +223,39 @@
     return input.files.length ? { ok: true } : { ok: false, error: "attachment-preview-timeout" };
   }
 
-  async function sendMessage(messageText, conversationId, image) {
-    const text = String(messageText || "").trim();
-    if (!text) return { ok: false, error: "empty-message" };
-    if (conversationId && location.pathname.replace(/\/$/, "") !== "/messages/t/" + conversationId) {
-      return { ok: false, error: "conversation-mismatch" };
+  // Messenger renders client-side, so what we need can appear after the tab reports "complete".
+  async function poll(find, timeoutMs = 10000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const found = find();
+      if (found || Date.now() >= deadline) return found;
+      await wait(250);
     }
+  }
+
+  function findComposer() {
     const editors = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible);
-    const composer = editors.find((element) => /nhắn tin|message|reply/i.test(element.getAttribute("aria-label") || "")) || editors.at(-1);
+    return editors.find((element) => /nhắn tin|message|reply/i.test(element.getAttribute("aria-label") || "")) || editors.at(-1);
+  }
+
+  function findSendButton() {
+    return [...document.querySelectorAll('button,[role="button"]')].filter(visible)
+      .find((element) => /^(gửi|send)$/i.test((element.getAttribute("aria-label") || element.innerText || "").trim()));
+  }
+
+  // text may be empty when an image is attached. accountName is checked whenever the caller passes one (bulk send does).
+  // Any error other than "send-uncertain" means Send was never clicked.
+  async function sendMessage(messageText, conversationId, image, accountName) {
+    const text = String(messageText || "").trim();
+    if (!text && !image) return { ok: false, error: "empty-message" };
+    const wrongConversation = () => conversationId && location.pathname.replace(/\/$/, "") !== "/messages/t/" + conversationId;
+    if (wrongConversation()) return { ok: false, error: "conversation-mismatch" };
+    const composer = await poll(findComposer);
+    if (accountName !== undefined && !accountMatches(accountName)) return { ok: false, error: "account-mismatch" };
     if (!composer) return { ok: false, error: "composer-not-found" };
     composer.focus();
     composer.textContent = "";
-    document.execCommand("insertText", false, text);
+    if (text) document.execCommand("insertText", false, text);
     composer.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
     if (composer.innerText.trim() !== text) return { ok: false, error: "message-entry-failed" };
     await wait(120);
@@ -242,11 +263,17 @@
       const attached = await attachImage(image);
       if (!attached.ok) return attached;
     }
-    const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(visible);
-    const send = buttons.find((element) => /^(gửi|send)$/i.test((element.getAttribute("aria-label") || element.innerText || "").trim()));
+    const send = await poll(findSendButton);
     if (!send) return { ok: false, error: "send-button-not-found" };
+    // The waits above are long enough for the tab to have moved to another conversation.
+    if (wrongConversation()) return { ok: false, error: "conversation-mismatch" };
     send.click();
-    return { ok: true };
+    // Best effort, not proof of delivery: Messenger's real "message sent" signal is not known from this codebase, so
+    // wait a minimum settle time and then for the composer to be empty again. An image leaves no trace in the composer
+    // text, so it only gets a longer settle time for the upload; tune these against the live site.
+    await wait(image ? 3000 : 1000);
+    const cleared = await poll(() => { const current = findComposer(); return current && !current.innerText.trim(); });
+    return cleared ? { ok: true } : { ok: false, error: "send-uncertain" };
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -276,7 +303,7 @@
       return;
     }
     if (message.type === "SEND_MESSENGER_MESSAGE") {
-      sendMessage(message.text, message.conversationId, message.imageBase64 ? { base64: message.imageBase64, mime: message.imageMime } : null)
+      sendMessage(message.text, message.conversationId, message.imageBase64 ? { base64: message.imageBase64, mime: message.imageMime } : null, message.accountName)
         .then(sendResponse).catch(() => sendResponse({ ok: false, error: "send-failed" }));
       return true;
     }

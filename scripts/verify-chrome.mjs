@@ -23,7 +23,13 @@ const values = ['Sample campaign', '12', '3', '100', '36', '200', '150'];
 const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')), cert: readFileSync(join(certDir, 'cert.pem')) }, (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (req.url.startsWith('/text')) return res.end(textPage);
-  if (req.url.startsWith('/messages/')) return res.end(messengerPage);
+  if (req.url === '/composer-cleared') { composerClears++; return res.end(''); }
+  if (req.url.startsWith('/messages/')) {
+    const conversationId = req.url.match(/^\/messages\/t\/(\d+)/)?.[1];
+    if (conversationId) conversationHits.push({ id: conversationId, at: Date.now() });
+    if (conversationId && conversationId === hangConversation) return; // never answers: the tab never finishes loading
+    return res.end(messengerPage);
+  }
   if (req.url.includes('virtual=1')) {
     const row = (items, role) => `<div role="${role}" style="display:flex;width:1050px;height:32px">${items.map((v) => `<span style="display:block;width:150px;height:30px">${v}</span>`).join('')}</div>`;
     res.end(`<!doctype html><div role="table">${row(labels, 'columnheader-row').replaceAll('<span ', '<span role="columnheader" ')}${row(values, 'presentation').replace('<div role="presentation"', '<div data-campaign-id="virtual" role="presentation"')}</div>`);
@@ -41,27 +47,44 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 // inline change listener setting document.title is a deterministic test signal only: the real live-Messenger
 // "image attached" signal is unknown from this codebase and must be found by hand against the real site before
 // shipping — this fixture only proves the DataTransfer/File wiring, not Messenger's actual preview markup.
-// includeFileInput=false models Messenger's attach widget being missing (Task 4 scenario: attach-input-not-found).
 // The change listener also bumps window.__attachCount, alongside its existing document.title behavior, so a test can
 // prove an image is re-attached on each repeat of a multi-message send rather than only attached once and dropped.
-// failSecondSend=true models a mid-repeat send failure (Task 4 scenario, added on review: repeat 1 of a multi-message
-// send goes out, then something about the page changes before repeat 2) by having the Send button's own click
-// handler remove the composer right after its first click — repeat 1 still returns ok (sendMessage already clicked
-// Send before this runs), but repeat 2's composer lookup then fails.
-function buildMessengerPage(includeFileInput = true, failSecondSend = false) {
-  const sendOnclick = failSecondSend
-    ? ` onclick="window.__sendClicks=(window.__sendClicks||0)+1; if(window.__sendClicks===1){document.querySelector('[contenteditable]')?.remove();}"`
-    : '';
-  const composer = `<div contenteditable="true" role="textbox" aria-label="Nhắn tin"></div><button aria-label="Gửi"${sendOnclick}>Gửi</button>`
-    + (includeFileInput ? `<input type="file" accept="image/*" style="display:none" onchange="window.__attachCount = (window.__attachCount||0)+1, document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">` : '');
-  return `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"Test Shop","USER_ID":"1"}]}</script>`
+// Clicking Send records window.__lastSent and empties the composer, as Messenger does. Options model what can go wrong:
+//   fileInput: false        Messenger's attach widget is missing (attach-input-not-found)
+//   failSecondSend: true    after the first Send the composer refuses input, so repeat 2 of a multi-message send fails
+//   composerDelayMs         the composer and Send button render this long after the page loads
+//   clearDelayMs            how long after Send the composer empties (null: never); it then requests /composer-cleared
+//   leaveOnClick: n         the tab navigates away on the n-th Send click, before the content script can answer
+//   account                 the signed-in profile name
+function buildMessengerPage({ fileInput = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop' } = {}) {
+  const composer = `<div contenteditable="true" role="textbox" aria-label="Nhắn tin"></div><button aria-label="Gửi" onclick="onSend()">Gửi</button>`
+    + (fileInput ? `<input type="file" accept="image/*" style="display:none" onchange="window.__attachCount = (window.__attachCount||0)+1, document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">` : '');
+  const script = `<script>
+    let clicks = 0;
+    function onSend() {
+      const box = document.querySelector('[contenteditable]');
+      clicks++;
+      window.__lastSent = box.textContent;
+      const clear = () => { box.textContent = ''; };
+      if (${clearDelayMs} === 0) clear();
+      else if (${clearDelayMs} !== null) setTimeout(() => { clear(); fetch('/composer-cleared'); }, ${clearDelayMs});
+      if (${failSecondSend}) box.addEventListener('input', clear);
+      if (clicks === ${leaveOnClick}) location.href = '/text';
+    }
+  </script>`;
+  return `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"${account}","USER_ID":"1"}]}</script>${script}`
     + `<div role="grid" aria-label="Đoạn chat"><div>${messengerRow('111', 'Khách A', '5 tuần trước')}${messengerRow('222', 'Khách B', '2 giờ trước')}</div></div>`
-    + composer;
+    + (composerDelayMs ? `<div id="late"></div><script>setTimeout(() => { document.querySelector('#late').innerHTML = ${JSON.stringify(composer)}; }, ${composerDelayMs});</script>` : composer);
 }
 let messengerPage = buildMessengerPage();
+let hangConversation = null;
+let composerClears = 0;
+const conversationHits = [];
 const crmRequests = [];
 const sentIds = new Set();
 let failMarkSent = false; // Task 4 scenario: the backend's mark-sent call fails every time, to prove exhausted retries halt the whole run.
+let failListAfterMarkSent = false; // The whole backend goes down at the moment mark-sent is called: list requests fail from then on too.
+let listDown = false;
 const crmServer = createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, accept');
@@ -73,11 +96,12 @@ const crmServer = createServer((req, res) => {
   req.on('end', () => {
     crmRequests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body: body ? JSON.parse(body) : null });
     if (req.method === 'POST' && /\/mark-sent$/.test(req.url)) {
-      if (failMarkSent) { res.statusCode = 500; return res.end(JSON.stringify({ error: 'mark-sent-failed' })); }
+      if (failMarkSent) { listDown = failListAfterMarkSent; res.statusCode = 500; return res.end(JSON.stringify({ error: 'mark-sent-failed' })); }
       sentIds.add(req.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1]);
       return res.end(JSON.stringify({ sent_count: 1, last_sent_at: new Date().toISOString() }));
     }
     if (req.method === 'POST') return res.end(JSON.stringify({ created: JSON.parse(body).contacts.length, updated: 0 }));
+    if (listDown) { res.statusCode = 500; return res.end(JSON.stringify({ error: 'down' })); }
     let saved = crmRequests.filter((item) => item.method === 'POST' && !/\/mark-sent$/.test(item.url)).flatMap((item) => item.body.contacts);
     if (req.url.includes('unsent_only=1')) saved = saved.filter((contact) => !sentIds.has(contact.conversation_id));
     res.end(JSON.stringify({ data: saved.map((contact) => ({ ...contact, phone: null, customer_name: null })), current_page: 1, last_page: 1, total: saved.length }));
@@ -362,8 +386,8 @@ try {
   const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
   const pngBytes = Buffer.from(pngBase64, 'base64').length;
   const withImage = await evaluate(popup, `chrome.tabs.sendMessage(${messengerTab.id},${JSON.stringify({ type: 'SEND_MESSENGER_MESSAGE', text: 'Chào bạn', conversationId: '222', imageBase64: pngBase64, imageMime: 'image/png' })})`);
-  const afterImage = await evaluate(messenger, `({ composer: document.querySelector('[contenteditable="true"][role="textbox"]').textContent, title: document.title })`);
-  if (!withImage?.ok || afterImage.composer !== 'Chào bạn' || afterImage.title !== 'attached:' + pngBytes) {
+  const afterImage = await evaluate(messenger, `({ sent: window.__lastSent, title: document.title })`);
+  if (!withImage?.ok || afterImage.sent !== 'Chào bạn' || afterImage.title !== 'attached:' + pngBytes) {
     throw Error('Messenger image attach failed: ' + JSON.stringify({ withImage, afterImage }));
   }
   const titleBeforeTextOnly = afterImage.title;
@@ -374,18 +398,19 @@ try {
   }
   console.log('Messenger: image attached to the composer before sending; text-only send leaves the attach signal untouched');
 
-  // Bulk-send tab (Task 3): its own listUnsent-backed list, a live text+image preview. bulk-send.js loads the
-  // list as soon as the dashboard page parses it (well before the mark-sent call above), so both fixture
-  // contacts are still unsent there.
+  // Bulk-send tab (Task 3): its own listUnsent-backed list, a live text+image preview. bulk-send.js loaded the list
+  // when the dashboard page was parsed, before the mark-sent call above; opening the tab must reload it, so "222" is
+  // gone. Compares distinct ids: the fixture's sync history can hold duplicate rows.
   const bulkTab = await evaluate(dashboard, `(() => {
     document.querySelector('#bulk-tab').click();
     return { bulkHidden: document.querySelector('#bulk-panel').hidden, scanHidden: document.querySelector('#scan-panel').hidden };
   })()`);
-  const bulkList = await evaluate(dashboard, `({ rows: document.querySelectorAll('#bulk-contacts-body tr:not(.empty)').length, pagerHidden: document.querySelector('#bulk-pager').hidden })`);
-  if (bulkTab.bulkHidden || !bulkTab.scanHidden || bulkList.rows !== 2 || !bulkList.pagerHidden) {
+  const bulkList = await pollUntil(() => evaluate(dashboard, `({ ids: [...new Set([...document.querySelectorAll('#bulk-contacts-body tr:not(.empty) td:nth-child(2)')].map((cell) => cell.textContent))].join(), pagerHidden: document.querySelector('#bulk-pager').hidden })`),
+    (list) => list.ids === '111', 20);
+  if (bulkTab.bulkHidden || !bulkTab.scanHidden || bulkList.ids !== '111' || !bulkList.pagerHidden) {
     throw Error('Bulk tab list failed: ' + JSON.stringify({ bulkTab, bulkList }));
   }
-  console.log('Bulk tab: list loaded via listUnsent, pager hidden for 2 rows');
+  console.log('Bulk tab: opening it reloads the listUnsent list (a contact sent meanwhile is gone), pager hidden for one page');
 
   await evaluate(dashboard, `(() => {
     const input = document.querySelector('#bulk-message-text');
@@ -430,12 +455,12 @@ try {
   await evaluate(dashboard, `(globalThis.__run1 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:2,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run1 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run1'), (value) => value === true);
   const markSentDuring1 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).slice(markSentBefore1);
-  // Also checks #bulk-recipient-count/#bulk-contact-count reflect the server's true remaining total (0) after run()'s
+  // Also checks #bulk-contact-count reflects the server's true remaining total (0) after run()'s
   // own loadBulkContacts(1) resync, not a value corrupted down to the (now-empty) current page array's length.
   const bulkAfterRun1 = await evaluate(dashboard, `({ rows: document.querySelectorAll('#bulk-contacts-body tr:not(.empty)').length, status: document.querySelector('#bulk-status').textContent,
-    recipientCount: document.querySelector('#bulk-recipient-count').textContent, contactCount: document.querySelector('#bulk-contact-count').textContent })`);
+    contactCount: document.querySelector('#bulk-contact-count').textContent })`);
   if (markSentDuring1.length !== 2 || markSentDuring1.map((item) => item.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1]).sort().join() !== '111,222'
-    || bulkAfterRun1.rows !== 0 || !bulkAfterRun1.status.includes('2') || bulkAfterRun1.recipientCount !== '0' || bulkAfterRun1.contactCount !== '0') {
+    || bulkAfterRun1.rows !== 0 || !bulkAfterRun1.status.includes('2') || bulkAfterRun1.contactCount !== '0') {
     throw Error('Bulk send scenario 1 (normal run) failed: ' + JSON.stringify({ markSentDuring1, bulkAfterRun1 }));
   }
   console.log('Bulk send: run() sends to both unsent contacts, marks each sent once, empties the contact list and resyncs the displayed counts');
@@ -481,19 +506,29 @@ try {
   // Wait for confirmation that the first contact's tab has actually opened before stopping, so the test deterministically
   // exercises "stop while contact 1 is in flight" instead of racing stop() against fetchBatch's own async work.
   await pollUntil(() => evaluate(popup, 'globalThis.__messengerOpens').then((opens) => opens.length), (length) => length > opensBefore4);
-  await evaluate(dashboard, 'BananaBulkSend.stop()');
+  // Stop answers at once, a stopped run does not claim success, and leaving the page mid-run asks for confirmation.
+  const stopping4 = await evaluate(dashboard, `(() => {
+    BananaBulkSend.stop();
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    return { text: document.querySelector('#bulk-status').textContent, warnsOnLeave: leave.defaultPrevented };
+  })()`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run4'), (value) => value === true);
   const opensAfter4 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
+  const status4 = await evaluate(dashboard, `({ text: document.querySelector('#bulk-status').textContent, className: document.querySelector('#bulk-status').className })`);
+  if (!stopping4.text.includes('Đang dừng') || !stopping4.warnsOnLeave || !status4.text.includes('Đã dừng theo yêu cầu') || status4.className.includes('success')) {
+    throw Error('Bulk send scenario 4 (stop feedback) failed: ' + JSON.stringify({ stopping4, status4 }));
+  }
   if (opensAfter4 - opensBefore4 !== 1) throw Error('Bulk send scenario 4 (stop mid-run) failed: opened ' + (opensAfter4 - opensBefore4) + ' tab(s), expected 1');
   console.log('Bulk send: stop() during the first contact prevents a second tab from ever opening');
 
   // Scenario 5: the Messenger page has no attach widget (attachImage returns attach-input-not-found). The message was
   // never sent, so the contact must never be marked sent, and must still be in the unsent pool for the next run.
   sentIds.clear();
-  messengerPage = buildMessengerPage(false);
+  messengerPage = buildMessengerPage({ fileInput: false });
   await evaluate(dashboard, `(globalThis.__run5 = null, BananaBulkSend.run({text:'Chào',image:{base64:${JSON.stringify(pngBase64)},mime:'image/png'},recipientCount:1,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run5 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run5'), (value) => value === true);
-  messengerPage = buildMessengerPage(true);
+  messengerPage = buildMessengerPage();
   // Checks the FINAL status (text and class), not just that the contact stayed unsent — a per-contact skip message
   // that gets silently overwritten by a success-styled "done" summary would hide the failure from the operator.
   const status5 = await evaluate(dashboard, `({ text: document.querySelector('#bulk-status').textContent, className: document.querySelector('#bulk-status').className })`);
@@ -526,22 +561,98 @@ try {
   if (attachCount6 !== 2) throw Error('Bulk send scenario 6 (repeat re-attach) failed: attach listener fired ' + attachCount6 + ' time(s), expected 2');
   console.log('Bulk send: messagesPerContact repeats re-attach the image each time, not just once');
 
-  // Scenario 7 (added on review): messagesPerContact: 2, repeat 1 sends but repeat 2 fails (the fixture's Send button
-  // removes the composer right after its first click). The contact already received one real message, so it MUST
+  // Scenario 7 (added on review): messagesPerContact: 2, repeat 1 sends but repeat 2 fails (the fixture's composer
+  // refuses input after the first Send). The contact already received one real message, so it MUST
   // still be marked sent — a partial send is still a send — and the final status must warn instead of claiming
   // silent success.
   sentIds.clear();
-  messengerPage = buildMessengerPage(true, true);
+  messengerPage = buildMessengerPage({ failSecondSend: true });
   const markSentBefore7 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).length;
   await evaluate(dashboard, `(globalThis.__run7 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:1,messagesPerContact:2,delaySeconds:0.05}).then(() => { globalThis.__run7 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run7'), (value) => value === true);
-  messengerPage = buildMessengerPage(true, false);
+  messengerPage = buildMessengerPage();
   const markSentDuring7 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).slice(markSentBefore7);
   const status7 = await evaluate(dashboard, `({ text: document.querySelector('#bulk-status').textContent, className: document.querySelector('#bulk-status').className })`);
   if (markSentDuring7.length !== 1 || sentIds.size !== 1 || status7.className.includes('success') || !status7.className.includes('error')) {
     throw Error('Bulk send scenario 7 (partial-send tracking) failed: ' + JSON.stringify({ markSentDuring7, sentIds: [...sentIds], status7 }));
   }
   console.log('Bulk send: a mid-repeat send failure after a real send still marks the contact sent, with a non-success status warning the operator');
+
+  // Final-review scenarios. bulkScenario starts a run (run() options, or an expression that clicks through the real UI)
+  // on a clean unsent pool and reports what the operator and the backend end up with. Queue order is Khách A (111), Khách B (222).
+  async function bulkScenario(start, fixture = {}) {
+    sentIds.clear();
+    messengerPage = buildMessengerPage(fixture);
+    const marksBefore = crmRequests.filter((item) => /\/mark-sent$/.test(item.url)).length;
+    const hitsBefore = conversationHits.length;
+    const expression = typeof start === 'string' ? start
+      : `BananaBulkSend.run(${JSON.stringify({ text: 'Chào', image: null, recipientCount: 1, messagesPerContact: 1, delaySeconds: 0.05, ...start })})`;
+    await evaluate(dashboard, `(document.querySelector('#bulk-status').textContent = '', ${expression}, true)`);
+    // Finished = a final status is showing and the Stop button is hidden again.
+    const finished = await pollUntil(() => evaluate(dashboard, `document.querySelector('#bulk-stop-button').hidden && document.querySelector('#bulk-status').textContent !== ''`), Boolean, 300);
+    await new Promise((done) => setTimeout(done, 300)); // the post-run list reload
+    messengerPage = buildMessengerPage();
+    const status = await evaluate(dashboard, `({ text: document.querySelector('#bulk-status').textContent, className: document.querySelector('#bulk-status').className })`);
+    return { finished, ...status, hits: conversationHits.slice(hitsBefore),
+      marked: crmRequests.filter((item) => /\/mark-sent$/.test(item.url)).slice(marksBefore).map((item) => item.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1]).join() };
+  }
+  const expectBulk = (label, result, ok) => {
+    if (!result.finished || !ok) throw Error(`Bulk send (${label}) failed: ` + JSON.stringify(result));
+    console.log('Bulk send:', label);
+  };
+  // The message image is still attached from the preview test above.
+  const clickSend = (text, count) => `(document.querySelector('#bulk-message-text').value = ${JSON.stringify(text)},
+    document.querySelector('#bulk-recipient-count').value = '${count}', document.querySelector('#bulk-send-button').click())`;
+
+  let bulk = await bulkScenario(clickSend('Xin chào', 1));
+  expectBulk('the typed recipient count (1 of 2) limits a run started with the Send button', bulk, bulk.marked === '111' && bulk.className.includes('success'));
+
+  bulk = await bulkScenario(clickSend('', 1));
+  expectBulk('an image with no text is sent', bulk, bulk.marked === '111' && bulk.className.includes('success'));
+
+  // The tab leaves on the first click (nothing confirmed) or on the second (one repeat confirmed): both may have reached
+  // the contact, so both must be marked sent, with a warning naming them.
+  for (const leaveOnClick of [1, 2]) {
+    bulk = await bulkScenario({ messagesPerContact: 2 }, { leaveOnClick });
+    expectBulk(`a tab that navigates away during send ${leaveOnClick} of 2 is marked sent with a warning`, bulk,
+      bulk.marked === '111' && bulk.text.includes('Không chắc Khách A') && bulk.text.includes(`${leaveOnClick - 1}/2`) && bulk.className.includes('error'));
+  }
+
+  failMarkSent = failListAfterMarkSent = true;
+  bulk = await bulkScenario({ recipientCount: 2 });
+  await evaluate(dashboard, `document.querySelector('#bulk-tab').click()`); // reopening the tab reloads the list too
+  await new Promise((done) => setTimeout(done, 500));
+  bulk.afterReopen = await evaluate(dashboard, `document.querySelector('#bulk-status').textContent`);
+  failMarkSent = failListAfterMarkSent = listDown = false;
+  expectBulk('the double-send warning survives a failing list reload', bulk,
+    bulk.hits.length === 1 && [bulk.text, bulk.afterReopen].every((text) => text.includes('Khách A') && text.includes('có thể đã nhận được tin nhắn')));
+
+  bulk = await bulkScenario({ recipientCount: 2, delaySeconds: 2, image: { base64: pngBase64, mime: 'image/png' } }, { fileInput: false });
+  expectBulk('skipped contacts still wait out the delay, and the final status names each one with its reason', bulk,
+    bulk.marked === '' && bulk.hits.length === 2 && bulk.hits[1].at - bulk.hits[0].at >= 2000
+    && ['Khách A', 'Khách B', 'Không thấy chỗ đính kèm ảnh'].every((part) => bulk.text.includes(part)));
+
+  bulk = await bulkScenario({}, { composerDelayMs: 2000 });
+  expectBulk('a composer that renders 2 s after load is waited for', bulk, bulk.marked === '111' && bulk.className.includes('success'));
+
+  const clearsBefore = composerClears;
+  bulk = await bulkScenario({}, { clearDelayMs: 2500 });
+  bulk.clears = composerClears - clearsBefore;
+  expectBulk('the tab stays open until the composer clears', bulk, bulk.clears === 1 && bulk.marked === '111' && bulk.className.includes('success'));
+
+  bulk = await bulkScenario({}, { clearDelayMs: null });
+  expectBulk('a send that is never confirmed is marked sent with a warning', bulk,
+    bulk.marked === '111' && bulk.text.includes('Không chắc Khách A') && bulk.className.includes('error'));
+
+  bulk = await bulkScenario({}, { account: 'Another Shop' });
+  expectBulk('nothing is sent under a different Facebook profile', bulk,
+    bulk.marked === '' && bulk.text.includes('Khách A') && bulk.text.includes('không khớp') && bulk.className.includes('error'));
+
+  hangConversation = '111';
+  bulk = await bulkScenario({ recipientCount: 2 });
+  hangConversation = null;
+  expectBulk('a tab that never loads skips that contact and the run continues', bulk,
+    bulk.marked === '222' && bulk.text.includes('Khách A') && bulk.text.includes('tải quá lâu') && bulk.text.includes('1/2'));
 } finally {
   socket?.close();
   browser.kill();
