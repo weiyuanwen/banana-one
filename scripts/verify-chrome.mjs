@@ -578,6 +578,29 @@ try {
   }
   console.log('Bulk send: a mid-repeat send failure after a real send still marks the contact sent, with a non-success status warning the operator');
 
+  // Scenario 8 (second final-review fix round): the tab's content script is confirmed alive (ensureScanner already
+  // succeeded, and it's actively polling for the composer — composerDelayMs holds the composer back) when the tab is
+  // killed outright, so chrome.tabs.sendMessage REJECTS rather than resolving an error object. Unlike scenario 6/7's
+  // leaveOnClick cases (Send was clicked before the channel died — real evidence of an attempt), here Send was never
+  // clicked: zero evidence any message went out, so the contact must NOT be marked sent.
+  sentIds.clear();
+  messengerPage = buildMessengerPage({ composerDelayMs: 2000 });
+  const opensBefore8 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
+  const markSentBefore8 = crmRequests.filter((item) => /\/mark-sent$/.test(item.url)).length;
+  await evaluate(dashboard, `(globalThis.__run8 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:1,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run8 = true; }), true)`);
+  await pollUntil(() => evaluate(popup, 'globalThis.__messengerOpens').then((opens) => opens.length), (length) => length > opensBefore8);
+  const sendTabId8 = (await evaluate(popup, 'globalThis.__messengerOpens')).at(-1);
+  await new Promise((done) => setTimeout(done, 200)); // inside the 2000ms composer delay: the content script is alive and polling, but Send cannot exist yet
+  await evaluate(popup, `chrome.tabs.remove(${sendTabId8}).catch(() => {})`);
+  await pollUntil(() => evaluate(dashboard, 'globalThis.__run8'), (value) => value === true);
+  messengerPage = buildMessengerPage();
+  const markSentDuring8 = crmRequests.filter((item) => /\/mark-sent$/.test(item.url)).slice(markSentBefore8);
+  const status8 = await evaluate(dashboard, `({ text: document.querySelector('#bulk-status').textContent, className: document.querySelector('#bulk-status').className })`);
+  if (markSentDuring8.length !== 0 || sentIds.size !== 0 || status8.className.includes('success')) {
+    throw Error('Bulk send scenario 8 (tab killed before Send is ever clicked) failed: ' + JSON.stringify({ markSentDuring8, sentIds: [...sentIds], status8 }));
+  }
+  console.log('Bulk send: a tab killed before Send is ever clicked is never marked sent');
+
   // Final-review scenarios. bulkScenario starts a run (run() options, or an expression that clicks through the real UI)
   // on a clean unsent pool and reports what the operator and the backend end up with. Queue order is Khách A (111), Khách B (222).
   async function bulkScenario(start, fixture = {}) {

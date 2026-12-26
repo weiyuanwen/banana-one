@@ -148,19 +148,33 @@ async function fetchBatch(count) {
   return contacts.slice(0, count);
 }
 
+// scanner.js fires this (fire-and-forget) right before it clicks Send, so a channel death right after the click
+// still leaves evidence an attempt happened, even though scanner.js's own return value never arrives in that case.
+let sendClicked = false;
+chrome.runtime.onMessage.addListener((message) => { if (message.type === "MESSENGER_SEND_CLICKED") sendClicked = true; });
+
 // Reports sentCount (how many repeats actually went out) separately from ok (whether every repeat succeeded):
 // if repeat 1 of 2 sent and repeat 2 failed, the contact still received one real message, so run() must still mark
 // it sent even though ok is false — a partial send is still a send, not a skip.
-// Error "send-uncertain" means a message beyond sentCount may also have gone out: the content script clicked Send but
-// could not confirm it, or the tab reloaded/closed before answering (sendMessage rejects). Never throws.
+// Error "send-uncertain" (Send was clicked, confirmed either by scanner.js's own return value or by the
+// MESSENGER_SEND_CLICKED marker arriving before the channel died) means a message beyond sentCount may also have
+// gone out — run() treats that as evidence of an attempt even with sentCount 0.
+// Error "send-channel-lost" means the channel died with NO evidence Send was ever clicked — unlike "send-uncertain",
+// run() must never treat a sentCount-0 "send-channel-lost" as a reason to mark the contact sent. Never throws.
 async function sendAllRepeats(tabId, text, image, conversationId, accountName, repeats) {
   let sentCount = 0;
   for (let i = 0; i < repeats; i++) {
+    sendClicked = false;
     const result = await chrome.tabs.sendMessage(tabId, {
       type: "SEND_MESSENGER_MESSAGE", text, conversationId, accountName,
       imageBase64: image?.base64, imageMime: image?.mime
     }).catch(() => null);
-    if (!result?.ok) return { ok: false, error: result?.error || "send-uncertain", sentCount };
+    if (!result?.ok) {
+      // The click marker is sent independently of the main response and can land slightly after the tab's channel
+      // is already gone — give it a brief grace period before concluding no click ever happened.
+      if (!sendClicked) await wait(200);
+      return { ok: false, error: result?.error || (sendClicked ? "send-uncertain" : "send-channel-lost"), sentCount };
+    }
     sentCount++;
   }
   return { ok: true, sentCount };

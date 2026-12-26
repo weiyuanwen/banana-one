@@ -88,6 +88,7 @@ BananaI18n.add({
     "crm.err.attach-input-not-found": "Không thấy chỗ đính kèm ảnh",
     "crm.err.send-button-not-found": "Không thấy nút Gửi",
     "crm.err.send-uncertain": "Không xác nhận được tin đã gửi hay chưa — kiểm tra hội thoại trước khi gửi lại",
+    "crm.err.send-channel-lost": "Mất kết nối tới tab trước khi kịp bấm Gửi — chưa chắc đã gửi được gì",
 
     "crm.empty": "Chưa có khách nào trong CRM. Mở Messenger, cấp quyền facebook.com trong popup Banana One rồi bấm Quét và đồng bộ.",
     "crm.customer": "Khách hàng: {name}",
@@ -201,6 +202,7 @@ BananaI18n.add({
     "crm.err.attach-input-not-found": "Image attachment control not found",
     "crm.err.send-button-not-found": "Send button not found",
     "crm.err.send-uncertain": "Could not confirm whether the message was sent — check the conversation before sending again",
+    "crm.err.send-channel-lost": "Lost connection to the tab before Send could be clicked — nothing was confirmed sent",
 
     "crm.empty": "No contacts in the CRM yet. Open Messenger, allow facebook.com in the Banana One popup, then press Scan and sync.",
     "crm.customer": "Customer: {name}",

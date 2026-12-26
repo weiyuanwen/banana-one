@@ -267,6 +267,10 @@
     if (!send) return { ok: false, error: "send-button-not-found" };
     // The waits above are long enough for the tab to have moved to another conversation.
     if (wrongConversation()) return { ok: false, error: "conversation-mismatch" };
+    // Fire-and-forget, sent before the click: if the tab dies right after clicking (channel lost, sendMessage's
+    // promise rejects with no response), this marker is the only evidence the dashboard has that Send was actually
+    // clicked, since scanner.js's own return value never arrives in that case.
+    chrome.runtime.sendMessage({ type: "MESSENGER_SEND_CLICKED", conversationId }).catch(() => {});
     send.click();
     // Best effort, not proof of delivery: Messenger's real "message sent" signal is not known from this codebase, so
     // wait a minimum settle time and then for the composer to be empty again. An image leaves no trace in the composer
