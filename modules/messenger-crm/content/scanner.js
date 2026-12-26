@@ -92,6 +92,11 @@
   }
 
   const BATCH_SIZE = 100;
+  // How long the bottom of the list may stay without anything new before the scan calls it the end. Messenger can take
+  // over a minute to load the next page of a big inbox, so a full scan waits 5 minutes; the automatic one about 20 s.
+  const IDLE_WAIT_MS = 1500;
+  const FULL_IDLE_ROUNDS = 200;
+  const AUTO_IDLE_ROUNDS = 12;
   // IDs already saved by an unfinished full scan, so the next full scan skips them instead of re-sending thousands.
   // Cleared when a full scan reaches the end of the list.
   const PROGRESS_KEY = "banana.messenger.scanProgress";
@@ -140,7 +145,7 @@
         hiddenRows.push(row);
       }
     }
-    const progress = () => chrome.runtime.sendMessage({ type: "MESSENGER_SCAN_PROGRESS", count: contacts.size, saved: saved.size }).catch(() => {});
+    const progress = (waiting = false) => chrome.runtime.sendMessage({ type: "MESSENGER_SCAN_PROGRESS", count: contacts.size, saved: saved.size, waiting }).catch(() => {});
     const summary = (extra) => ({ count: contacts.size, saved: saved.size, skipped, ...totals, accountName, ...extra });
 
     scroller.scrollTop = 0;
@@ -166,15 +171,20 @@
           hideSaved();
           continue;
         }
-        progress();
+        progress(idleRounds >= AUTO_IDLE_ROUNDS);
         const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
         if (scroller.scrollTop >= maxTop - 2) {
-          // At the bottom Messenger fetches the next page over the network, which slows down deep in a big inbox.
-          // Only give up after ~20 s with no new conversation and no list growth.
-          idleRounds = contacts.size === lastCount && scroller.scrollHeight === lastHeight ? idleRounds + 1 : 0;
+          // Messenger loads nothing while its tab is hidden, so that time says nothing about the end of the list.
+          if (full && document.visibilityState !== "visible") {
+            await wait(IDLE_WAIT_MS);
+            continue;
+          }
+          // New means another conversation, or a list taller than ever: a loading placeholder that comes and goes
+          // changes the height too, and must not keep the scan alive forever.
+          idleRounds = contacts.size > lastCount || scroller.scrollHeight > lastHeight ? 0 : idleRounds + 1;
           lastCount = contacts.size;
-          lastHeight = scroller.scrollHeight;
-          if (idleRounds >= 12) break;
+          lastHeight = Math.max(lastHeight, scroller.scrollHeight);
+          if (idleRounds >= (full ? FULL_IDLE_ROUNDS : AUTO_IDLE_ROUNDS)) break;
           if (idleRounds % 3 === 2) {
             // Nudge: hidden rows can collapse the list so it no longer scrolls and Messenger never asks for more.
             // Show them again, scroll up a bit and back down so its loader fires; they get re-hidden after the next batch.
@@ -184,10 +194,9 @@
             scroller.scrollTop = scroller.scrollHeight;
             scroller.dispatchEvent(new Event("scroll"));
           }
-          await wait(1500);
+          await wait(IDLE_WAIT_MS);
           continue;
         }
-        idleRounds = 0;
         scroller.scrollTop = Math.min(maxTop, scroller.scrollTop + Math.max(280, Math.floor(scroller.clientHeight * 0.72)));
         await wait(140);
       }

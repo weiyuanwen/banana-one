@@ -274,7 +274,7 @@ nextButton.addEventListener("click", () => loadContacts(currentPage + 1));
 chrome.runtime.onMessage.addListener((message) => {
   if (message.type === "MESSENGER_SCAN_PROGRESS") {
     if (!stopButton.disabled) {
-      progressText.textContent = t("crm.progress", { count: message.count, saved: message.saved });
+      progressText.textContent = t(message.waiting ? "crm.progressWaiting" : "crm.progress", { count: message.count, saved: message.saved });
     }
     if (message.saved > lastSavedShown) { lastSavedShown = message.saved; loadContacts(currentPage); }
   }

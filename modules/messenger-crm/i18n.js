@@ -161,11 +161,12 @@ BananaI18n.add({
     "crm.scanningList": "Đang quét danh sách hội thoại…",
     "crm.noConversations": "Không tìm thấy hội thoại nào đang tải trong danh sách.",
     "crm.stoppedNote": "Đã dừng theo yêu cầu.",
-    "crm.finishedNote": "Đã quét hết danh sách.",
+    "crm.finishedNote": "Đã quét hết danh sách: 5 phút liền không có thêm khách mới.",
     "crm.resumedNote": "Tiếp tục lần quét trước: bỏ qua {n} khách đã lưu.",
     "crm.done": "Đã lưu {saved} khách vào CRM. Mới {created}, cập nhật {updated}. {note}",
     "crm.stopping": "Đang dừng và lưu phần còn lại…",
     "crm.savedCheck": "Đã lưu. Kiểm tra token và CORS ở backend rồi quét danh sách.",
+    "crm.progressWaiting": "Đang chờ Messenger tải thêm, tối đa 5 phút. Hãy giữ tab Messenger hiển thị. {count} khách · đã lưu {saved} vào CRM",
     "crm.progress": "Đang cuộn và quét… {count} khách · đã lưu {saved} vào CRM"
   },
   en: {
@@ -330,11 +331,12 @@ BananaI18n.add({
     "crm.scanningList": "Scanning the conversation list…",
     "crm.noConversations": "No loaded conversations were found in the list.",
     "crm.stoppedNote": "Stopped as requested.",
-    "crm.finishedNote": "Reached the end of the list.",
+    "crm.finishedNote": "Reached the end of the list: nothing new for 5 minutes.",
     "crm.resumedNote": "Resumed the previous scan: skipped {n} contacts already saved.",
     "crm.done": "Saved {saved} contacts to the CRM. New {created}, updated {updated}. {note}",
     "crm.stopping": "Stopping and saving the rest…",
     "crm.savedCheck": "Saved. Check the token and CORS on the backend, then scan the list.",
+    "crm.progressWaiting": "Waiting for Messenger to load more, up to 5 minutes. Keep the Messenger tab visible. {count} contacts · {saved} saved to the CRM",
     "crm.progress": "Scrolling and scanning… {count} contacts · {saved} saved to the CRM"
   }
 });

@@ -189,6 +189,12 @@ const origin = adsOrigin;
 // separately to check that it is accepted without any host access.
 const build = mkdtempSync(join(tmpdir(), 'banana-fixture-build-'));
 for (const entry of ['manifest.json', 'popup', 'core', 'modules', 'background', 'icons']) cpSync(resolve(entry), join(build, entry), { recursive: true });
+// A full scan waits 5 minutes before it calls the list finished; the test build waits 3 rounds.
+const scannerFile = join(build, 'modules/messenger-crm/content/scanner.js');
+const scannerSource = readFileSync(scannerFile, 'utf8');
+const scanWait = ['IDLE_WAIT_MS', 'FULL_IDLE_ROUNDS'].map((name) => Number(scannerSource.match(new RegExp(`const ${name} = (\\d+);`))?.[1]));
+if (!(scanWait[0] * scanWait[1] >= 5 * 60000)) throw Error('A full scan must wait 5 minutes at the end of the list: ' + scanWait);
+writeFileSync(scannerFile, scannerSource.replace(/const FULL_IDLE_ROUNDS = \d+;/, 'const FULL_IDLE_ROUNDS = 3;'));
 const manifest = JSON.parse(readFileSync(join(build, 'manifest.json'), 'utf8'));
 manifest.host_permissions = [adsOrigin + '/*'];
 writeFileSync(join(build, 'manifest.json'), JSON.stringify(manifest));
@@ -425,11 +431,20 @@ try {
   // fires when Messenger reloads must not stop it.
   await evaluate(popup, `chrome.storage.local.set({ 'banana.messenger.scanProgress': { account: 'Test Shop', ids: ['111'] } })`);
   const postsBefore = crmRequests.filter((item) => item.method === 'POST').length;
-  // The fixture scan waits ~18 s at the list end, longer than one CDP call allows: keep the result in a global and poll.
+  // The scan starts with Messenger hidden: that time does not count as waiting. A conversation that loads late is saved.
+  const setVisibility = (state) => evaluate(popup, `chrome.scripting.executeScript({ target: { tabId: ${messengerTab.id} }, args: ['${state}'],
+    func: (value) => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value }) }).then(() => true)`);
+  await call('Page.bringToFront', {}, messenger); // a tab really in the back runs its timers slowly and at random
+  await setVisibility('hidden');
+  // The scan can outlast one CDP call: keep the result in a global and poll.
   await evaluate(popup, `(globalThis.fullScan = null, chrome.tabs.sendMessage(${messengerTab.id},{type:'SCAN_MESSENGER',accountName:'Test Shop'}).then((r) => { globalThis.fullScan = r; }), true)`);
   await new Promise((done) => setTimeout(done, 800));
   const autoDuring = await evaluate(popup, `Promise.race([chrome.tabs.sendMessage(${messengerTab.id},{type:'SCAN_MESSENGER',accountName:'Test Shop',maxContacts:100,auto:true}),
     new Promise((done) => setTimeout(() => done('waited behind the full scan'), 3000))])`);
+  await new Promise((done) => setTimeout(done, 14000)); // well past the 3 rounds the test build waits
+  const endedHidden = await evaluate(popup, 'globalThis.fullScan');
+  await evaluate(messenger, `(document.querySelector('[role=grid] > div').insertAdjacentHTML('beforeend', ${JSON.stringify(messengerRow('333', 'Khách C', '1 năm trước'))}), true)`);
+  await setVisibility('visible');
   let resumed = null;
   for (let tries = 0; !resumed && tries < 60; tries++) {
     await new Promise((done) => setTimeout(done, 1000));
@@ -437,11 +452,15 @@ try {
   }
   const resumePosts = crmRequests.filter((item) => item.method === 'POST').slice(postsBefore).flatMap((item) => item.body.contacts.map((contact) => contact.conversation_id));
   const progressLeft = await evaluate(popup, `chrome.storage.local.get('banana.messenger.scanProgress')`);
-  if (autoDuring?.error !== 'scan-running' || !resumed?.ok || resumed.stopped || resumed.skipped !== 1 || resumePosts.join() !== '222'
+  if (autoDuring?.error !== 'scan-running' || !resumed?.ok || resumed.stopped || resumed.skipped !== 1 || endedHidden || resumePosts.join() !== '222,333'
     || progressLeft['banana.messenger.scanProgress']) {
-    throw Error('Messenger resume failed: ' + JSON.stringify({ autoDuring, resumed, resumePosts, progressLeft }));
+    throw Error('Messenger resume failed: ' + JSON.stringify({ autoDuring, endedHidden, resumed, resumePosts, progressLeft }));
   }
   console.log('Messenger: full scan resumed (skipped 1 saved), auto scan did not stop it, progress cleared at the end');
+  console.log('Messenger: a full scan waits 5 minutes at the list end, not counting time hidden, and saves late conversations');
+  await call('Page.bringToFront', {}, dashboard); // where the operator is for everything below
+  // The tests below expect only the two original contacts in the CRM.
+  for (const { body } of crmRequests) if (body?.contacts) body.contacts = body.contacts.filter((contact) => contact.conversation_id !== '333');
 
   const crmSettings = { accountName: 'Test Shop', apiBase: crmApi + '/', token: 'verify-token' };
   await evaluate(dashboard, `BananaCrmApi.listUnsent(${JSON.stringify(crmSettings)}, {page:1, perPage:10, since:'2026-01-01', until:'2026-12-31'})`);
