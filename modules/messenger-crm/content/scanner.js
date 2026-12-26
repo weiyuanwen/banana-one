@@ -210,17 +210,20 @@
     return new File([array], name, { type: mime });
   }
 
-  // NOTE: the real Messenger signal for "the image finished attaching" is not known from this codebase — it must be
-  // found by hand against the live site before shipping. The fixed wait below is a placeholder, not a real detector.
-  async function attachImage({ base64, mime }) {
-    const input = document.querySelector('input[type="file"][accept*="image"]');
-    if (!input) return { ok: false, error: "attach-input-not-found" };
-    const transfer = new DataTransfer();
-    transfer.items.add(fileFromBase64(base64, mime, "banana-one-image"));
-    input.files = transfer.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    await wait(800); // placeholder until the real live-Messenger attach signal is found; see note above
-    return input.files.length ? { ok: true } : { ok: false, error: "attachment-preview-timeout" };
+  // Pastes the image into the composer, as Cmd+V does, then waits for Messenger to show it. The blob: preview check is
+  // what stops a message going out without its image when Messenger ignores the paste.
+  async function attachImage(composer, { base64, mime }) {
+    const previews = () => document.querySelectorAll('img[src^="blob:"]').length;
+    const before = previews();
+    composer.focus();
+    getSelection().selectAllChildren(composer);
+    getSelection().collapseToEnd();
+    await wait(200); // the editor learns the caret position from an asynchronous selectionchange event
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(fileFromBase64(base64, mime, "image." + mime.split("/")[1]));
+    composer.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true, composed: true }));
+    await wait(5000);
+    return await poll(() => previews() > before, 5000) ? { ok: true } : { ok: false, error: "image-paste-failed" };
   }
 
   // Messenger renders client-side, so what we need can appear after the tab reports "complete".
@@ -287,7 +290,7 @@
     if (!entered) return { ok: false, error: "message-entry-failed" };
     await wait(120);
     if (image) {
-      const attached = await attachImage(image);
+      const attached = await attachImage(composer, image);
       if (!attached.ok) return attached;
     }
     // Fixed settle time before clicking, whether or not there's an image: gives Messenger's own UI (text entry,

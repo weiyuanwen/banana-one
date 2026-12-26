@@ -54,14 +54,10 @@ const adsOrigin = `https://facebook.com:${adsServer.address().port}`;
 // relative last-message labels; plus a fake CRM API that answers CORS like the real backend.
 const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/${id}"><span dir="auto">${name}</span></a>`
   + `<div aria-label="Lựa chọn khác cho ${name}"></div><abbr aria-label="${label}"><span>${label}</span></abbr></div>`;
-// Composer + Send button + a hidden file input standing in for Messenger's real attach widget. The file input's
-// inline change listener setting document.title is a deterministic test signal only: the real live-Messenger
-// "image attached" signal is unknown from this codebase and must be found by hand against the real site before
-// shipping — this fixture only proves the DataTransfer/File wiring, not Messenger's actual preview markup.
-// The change listener also bumps window.__attachCount, alongside its existing document.title behavior, so a test can
-// prove an image is re-attached on each repeat of a multi-message send rather than only attached once and dropped.
+// Composer + Send button. An image is attached by pasting it into the composer, once the caret has settled there; its
+// blob: preview shows 1.5 s later. document.title and window.__attachCount record each attached image for the tests.
 // Clicking Send records window.__lastSent and empties the composer, as Messenger does. Options model what can go wrong:
-//   fileInput: false        Messenger's attach widget is missing (attach-input-not-found)
+//   pasteImage: false       pasting an image does nothing (image-paste-failed)
 //   failSecondSend: true    after the first Send the composer refuses input, so repeat 2 of a multi-message send fails
 //   composerDelayMs         the composer and Send button render this long after the page loads
 //   clearDelayMs            how long after Send the composer empties (null: never); it then requests /composer-cleared
@@ -76,11 +72,10 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 //                            ("Press Enter to send") — a div[role=button], not a <button> — confirmed live.
 //   lexicalRenderDelayMs    (lexical only) delays the Lexical mock's DOM paint after setEditorState, simulating
 //                            async reconciliation on the real site.
-function buildMessengerPage({ fileInput = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop', lexical = false, sendLabel = 'Gửi', sendButton = true, lexicalRenderDelayMs = 0 } = {}) {
+function buildMessengerPage({ pasteImage = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop', lexical = false, sendLabel = 'Gửi', sendButton = true, lexicalRenderDelayMs = 0 } = {}) {
   const composer = (lexical ? `<div role="button" aria-label="Gửi nhãn dán" onclick="fetch('/decoy-clicked')">Nhãn dán</div>` : '')
     + `<div contenteditable="true" role="textbox" aria-label="${lexical ? 'Viết cho Khách' : 'Nhắn tin'}" ${lexical ? 'data-lexical-editor="true"' : ''} id="composer"></div>`
-    + `<div role="button" id="send" aria-label="${lexical ? 'Gửi lượt thích' : sendLabel}" onclick="this.ariaLabel === 'Gửi lượt thích' ? fetch('/decoy-clicked') : onSend('click')">Gửi</div>`
-    + (fileInput ? `<input type="file" accept="image/*" style="display:none" onchange="window.__attachCount = (window.__attachCount||0)+1, document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">` : '');
+    + `<div role="button" id="send" aria-label="${lexical ? 'Gửi lượt thích' : sendLabel}" onclick="this.ariaLabel === 'Gửi lượt thích' ? fetch('/decoy-clicked') : onSend('click')">Gửi</div>`;
   // Runs after the composer markup: it needs the element to exist.
   const lexicalSetup = lexical ? `<script>
     (() => {
@@ -91,11 +86,14 @@ function buildMessengerPage({ fileInput = true, failSecondSend = false, composer
       const paint = () => {
         painted = textOf();
         box.textContent = painted;
-        document.querySelector('#send').ariaLabel = painted && ${sendButton} ? '${sendLabel}' : 'Gửi lượt thích';
+        refreshSend();
+      };
+      window.refreshSend = () => {
+        document.querySelector('#send').ariaLabel = (painted || previews().length) && ${sendButton} ? '${sendLabel}' : 'Gửi lượt thích';
       };
       new MutationObserver(() => { if (box.textContent !== painted) box.textContent = painted; })
         .observe(box, { childList: true, characterData: true, subtree: true });
-      box.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && textOf()) onSend('enter'); });
+      box.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && (textOf() || previews().length)) onSend('enter'); });
       box.__lexicalEditor = {
         getEditorState: () => ({ toJSON: () => JSON.parse(JSON.stringify(state)) }),
         parseEditorState: (json) => JSON.parse(json),
@@ -109,9 +107,27 @@ function buildMessengerPage({ fileInput = true, failSecondSend = false, composer
   </script>` : '';
   const script = `<script>
     let clicks = 0;
+    let caretReady = false;
+    const previews = () => document.querySelectorAll('.preview');
+    document.addEventListener('selectionchange', () => { caretReady = !!document.querySelector('#composer')?.contains(getSelection().anchorNode); });
+    document.addEventListener('paste', (event) => {
+      const file = [...event.clipboardData.files].find((item) => item.type.startsWith('image/'));
+      if (!${pasteImage} || !file || !caretReady || !event.target.closest('#composer')) return;
+      event.preventDefault();
+      setTimeout(() => {
+        const image = document.createElement('img');
+        image.className = 'preview';
+        image.src = URL.createObjectURL(file);
+        document.querySelector('#send').before(image);
+        window.__attachCount = (window.__attachCount || 0) + 1;
+        document.title = 'attached:' + file.size;
+        window.refreshSend?.();
+      }, 1500);
+    });
     function onSend(via) {
       const box = document.querySelector('[contenteditable]');
-      fetch('/send-clicked?via=' + via + '&text=' + encodeURIComponent(box.textContent));
+      fetch('/send-clicked?via=' + via + '&images=' + previews().length + '&text=' + encodeURIComponent(box.textContent));
+      previews().forEach((image) => image.remove());
       clicks++;
       window.__lastSent = box.textContent;
       const clear = () => { box.textContent = ''; if (${lexical}) box.__lexicalEditor.setEditorState({ root: { children: [{ children: [] }] } }); };
@@ -129,7 +145,7 @@ let messengerPage = buildMessengerPage();
 let hangConversation = null;
 let composerClears = 0;
 let sendClickedAt = 0;
-let lastSend = {}; // { via: 'click' | 'enter', text } of the latest send the fixture page accepted
+let lastSend = {}; // { via: 'click' | 'enter', images, text } of the latest send the fixture page accepted
 let decoyClicks = 0;
 const conversationHits = [];
 const crmRequests = [];
@@ -505,6 +521,10 @@ try {
     if (url.includes('/messages/t/') && !url.endsWith('/messages/t/')) globalThis.__messengerOpens.push(tab.id);
   }), true)`);
 
+  // The send scenarios are slow (each send really waits), and the groups below do not depend on each other. PART=1..5
+  // runs one group, so five processes can cover them in parallel; without PART everything runs.
+  const part = (number) => !process.env.PART || process.env.PART === String(number);
+  if (part(1)) {
   // Scenario 1: a normal run sends to both unsent contacts, marks each sent exactly once, and empties the bulk list.
   sentIds.clear();
   const markSentBefore1 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).length;
@@ -578,10 +598,10 @@ try {
   if (opensAfter4 - opensBefore4 !== 1) throw Error('Bulk send scenario 4 (stop mid-run) failed: opened ' + (opensAfter4 - opensBefore4) + ' tab(s), expected 1');
   console.log('Bulk send: stop() during the first contact prevents a second tab from ever opening');
 
-  // Scenario 5: the Messenger page has no attach widget (attachImage returns attach-input-not-found). The message was
+  // Scenario 5: Messenger ignores the pasted image (attachImage returns image-paste-failed). The message was
   // never sent, so the contact must never be marked sent, and must still be in the unsent pool for the next run.
   sentIds.clear();
-  messengerPage = buildMessengerPage({ fileInput: false });
+  messengerPage = buildMessengerPage({ pasteImage: false });
   await evaluate(dashboard, `(globalThis.__run5 = null, BananaBulkSend.run({text:'Chào',image:{base64:${JSON.stringify(pngBase64)},mime:'image/png'},recipientCount:1,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run5 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run5'), (value) => value === true);
   messengerPage = buildMessengerPage();
@@ -589,15 +609,17 @@ try {
   // that gets silently overwritten by a success-styled "done" summary would hide the failure from the operator.
   const status5 = await evaluate(dashboard, `({ text: document.querySelector('#bulk-status').textContent, className: document.querySelector('#bulk-status').className })`);
   if (sentIds.size !== 0 || !status5.text.includes('0/1') || status5.className.includes('success') || !status5.className.includes('error')) {
-    throw Error('Bulk send scenario 5 (missing attach input) failed: ' + JSON.stringify({ sentIds: [...sentIds], status5 }));
+    throw Error('Bulk send scenario 5 (image paste ignored) failed: ' + JSON.stringify({ sentIds: [...sentIds], status5 }));
   }
   await evaluate(dashboard, `(globalThis.__run5b = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:1,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run5b = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run5b'), (value) => value === true);
   if (sentIds.size !== 1) throw Error('Bulk send scenario 5 follow-up failed: the contact was not still findable in the unsent pool: ' + JSON.stringify([...sentIds]));
-  console.log('Bulk send: a send failure (missing attach input) never marks the contact sent, and it stays unsent for the next run');
+  console.log('Bulk send: a send failure (image paste ignored) never marks the contact sent, and it stays unsent for the next run');
 
+  }
+  if (part(2)) {
   // Scenario 6: messagesPerContact repeats must re-attach the image on every repeat, not just the first — proven by
-  // the fixture's file-input change listener firing once per repeat.
+  // the fixture's paste handler attaching once per repeat.
   sentIds.clear();
   const opensBefore6 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
   await evaluate(dashboard, `(globalThis.__run6 = null, BananaBulkSend.run({text:'Chào',image:{base64:${JSON.stringify(pngBase64)},mime:'image/png'},recipientCount:1,messagesPerContact:2,delaySeconds:0.05}).then(() => { globalThis.__run6 = true; }), true)`);
@@ -607,14 +629,14 @@ try {
   await pollUntil(() => evaluate(popup, 'globalThis.__messengerOpens').then((opens) => opens.length), (length) => length > opensBefore6);
   const sendTabId6 = (await evaluate(popup, 'globalThis.__messengerOpens')).at(-1);
   const attachCount6 = await pollUntil(
-    // world: 'MAIN' — the inline onchange handler sets window.__attachCount in the page's own main world, not the
+    // world: 'MAIN' — the page's paste handler sets window.__attachCount in the page's own main world, not the
     // isolated world chrome.scripting.executeScript injects into by default.
     () => evaluate(popup, `chrome.scripting.executeScript({ target: { tabId: ${sendTabId6} }, world: 'MAIN', func: () => window.__attachCount || 0 })
       .then((results) => results[0]?.result || 0).catch(() => 0)`),
     (count) => count >= 2
   );
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run6'), (value) => value === true);
-  if (attachCount6 !== 2) throw Error('Bulk send scenario 6 (repeat re-attach) failed: attach listener fired ' + attachCount6 + ' time(s), expected 2');
+  if (attachCount6 !== 2) throw Error('Bulk send scenario 6 (repeat re-attach) failed: the image was attached ' + attachCount6 + ' time(s), expected 2');
   console.log('Bulk send: messagesPerContact repeats re-attach the image each time, not just once');
 
   // Scenario 7 (added on review): messagesPerContact: 2, repeat 1 sends but repeat 2 fails (the fixture's composer
@@ -657,6 +679,7 @@ try {
   }
   console.log('Bulk send: a tab killed before Send is ever clicked is never marked sent');
 
+  }
   // Final-review scenarios. bulkScenario starts a run (run() options, or an expression that clicks through the real UI)
   // on a clean unsent pool and reports what the operator and the backend end up with. Queue order is Khách A (111), Khách B (222).
   async function bulkScenario(start, fixture = {}) {
@@ -683,11 +706,14 @@ try {
   const clickSend = (text, count) => `(document.querySelector('#bulk-message-text').value = ${JSON.stringify(text)},
     document.querySelector('#bulk-recipient-count').value = '${count}', document.querySelector('#bulk-send-button').click())`;
 
-  let bulk = await bulkScenario(clickSend('Xin chào', 1));
+  let bulk;
+  if (part(3)) {
+  bulk = await bulkScenario(clickSend('Xin chào', 1));
   expectBulk('the typed recipient count (1 of 2) limits a run started with the Send button', bulk, bulk.marked === '111' && bulk.className.includes('success'));
 
+  lastSend = {};
   bulk = await bulkScenario(clickSend('', 1));
-  expectBulk('an image with no text is sent', bulk, bulk.marked === '111' && bulk.className.includes('success'));
+  expectBulk('an image with no text is sent', { ...bulk, lastSend }, lastSend.images === '1' && bulk.marked === '111' && bulk.className.includes('success'));
 
   // The tab leaves on the first click (nothing confirmed) or on the second (one repeat confirmed): both may have reached
   // the contact, so both must be marked sent, with a warning naming them.
@@ -706,11 +732,13 @@ try {
   expectBulk('the double-send warning survives a failing list reload', bulk,
     bulk.hits.length === 1 && [bulk.text, bulk.afterReopen].every((text) => text.includes('Khách A') && text.includes('có thể đã nhận được tin nhắn')));
 
-  bulk = await bulkScenario({ recipientCount: 2, delaySeconds: 2, image: { base64: pngBase64, mime: 'image/png' } }, { fileInput: false });
+  bulk = await bulkScenario({ recipientCount: 2, delaySeconds: 2, image: { base64: pngBase64, mime: 'image/png' } }, { pasteImage: false });
   expectBulk('skipped contacts still wait out the delay, and the final status names each one with its reason', bulk,
     bulk.marked === '' && bulk.hits.length === 2 && bulk.hits[1].at - bulk.hits[0].at >= 2000
-    && ['Khách A', 'Khách B', 'Không thấy chỗ đính kèm ảnh'].every((part) => bulk.text.includes(part)));
+    && ['Khách A', 'Khách B', 'Messenger không hiện ảnh đã dán'].every((part) => bulk.text.includes(part)));
 
+  }
+  if (part(4)) {
   bulk = await bulkScenario({}, { composerDelayMs: 2000 });
   expectBulk('a composer that renders 2 s after load is waited for', bulk, bulk.marked === '111' && bulk.className.includes('success'));
 
@@ -733,6 +761,8 @@ try {
   expectBulk('a tab that never loads skips that contact and the run continues', bulk,
     bulk.marked === '222' && bulk.text.includes('Khách A') && bulk.text.includes('tải quá lâu') && bulk.text.includes('1/2'));
 
+  }
+  if (part(5)) {
   // Bulk tab's own account-name field is scoped separately from the Scan tab's settings.accountName: changing one
   // must never touch the other's stored value.
   await evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = 'Someone Else',
@@ -786,16 +816,19 @@ try {
     document.querySelector('#bulk-account-name').dispatchEvent(new Event('change')), true)`);
 
   // Real Messenger: a Lexical composer behind a CSP, with other "Gửi ..." buttons around the real Send.
-  const sentVia = (via) => bulk.marked === '111' && bulk.className.includes('success') && lastSend.via === via && lastSend.text === 'Chào' && decoyClicks === 0;
-  for (const [label, via, options] of [
+  const image = { base64: pngBase64, mime: 'image/png' };
+  for (const [label, via, options, message = {}] of [
     ['a Lexical composer gets its text through the page world, and the exact Send button is clicked', 'click', {}],
     ['a Lexical composer whose DOM paint lags setEditorState by 500ms is still sent', 'click', { lexicalRenderDelayMs: 500 }],
-    ['Enter sends when no Send button is found, without clicking the like or sticker button', 'enter', { sendButton: false }]
+    ['Enter sends when no Send button is found, without clicking the like or sticker button', 'enter', { sendButton: false }],
+    ['a pasted image is sent together with the text once its preview shows', 'click', {}, { image }],
+    ['a pasted image alone is sent', 'click', {}, { image, text: '' }]
   ]) {
     lastSend = {};
     decoyClicks = 0;
-    bulk = await bulkScenario({}, { lexical: true, sendLabel: 'Nhấn Enter để gửi', ...options });
-    expectBulk(label, { ...bulk, lastSend, decoyClicks }, sentVia(via));
+    bulk = await bulkScenario(message, { lexical: true, sendLabel: 'Nhấn Enter để gửi', ...options });
+    expectBulk(label, { ...bulk, lastSend, decoyClicks }, bulk.marked === '111' && bulk.className.includes('success') && decoyClicks === 0
+      && lastSend.via === via && lastSend.text === (message.text ?? 'Chào') && lastSend.images === (message.image ? '1' : '0'));
   }
 
   // Send always waits a fixed settle time after text/image entry before clicking, whether or not there's an
@@ -807,6 +840,7 @@ try {
     throw Error('Send was not delayed by the required settle time: ' + (sendClickedAt - beforeDelaySend) + 'ms');
   }
   console.log('Bulk send: Send is clicked only after a fixed settle wait following text/image entry');
+  }
 } finally {
   socket?.close();
   browser.kill();
