@@ -44,8 +44,15 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 // includeFileInput=false models Messenger's attach widget being missing (Task 4 scenario: attach-input-not-found).
 // The change listener also bumps window.__attachCount, alongside its existing document.title behavior, so a test can
 // prove an image is re-attached on each repeat of a multi-message send rather than only attached once and dropped.
-function buildMessengerPage(includeFileInput = true) {
-  const composer = `<div contenteditable="true" role="textbox" aria-label="Nhắn tin"></div><button aria-label="Gửi">Gửi</button>`
+// failSecondSend=true models a mid-repeat send failure (Task 4 scenario, added on review: repeat 1 of a multi-message
+// send goes out, then something about the page changes before repeat 2) by having the Send button's own click
+// handler remove the composer right after its first click — repeat 1 still returns ok (sendMessage already clicked
+// Send before this runs), but repeat 2's composer lookup then fails.
+function buildMessengerPage(includeFileInput = true, failSecondSend = false) {
+  const sendOnclick = failSecondSend
+    ? ` onclick="window.__sendClicks=(window.__sendClicks||0)+1; if(window.__sendClicks===1){document.querySelector('[contenteditable]')?.remove();}"`
+    : '';
+  const composer = `<div contenteditable="true" role="textbox" aria-label="Nhắn tin"></div><button aria-label="Gửi"${sendOnclick}>Gửi</button>`
     + (includeFileInput ? `<input type="file" accept="image/*" style="display:none" onchange="window.__attachCount = (window.__attachCount||0)+1, document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">` : '');
   return `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"Test Shop","USER_ID":"1"}]}</script>`
     + `<div role="grid" aria-label="Đoạn chat"><div>${messengerRow('111', 'Khách A', '5 tuần trước')}${messengerRow('222', 'Khách B', '2 giờ trước')}</div></div>`
@@ -423,12 +430,15 @@ try {
   await evaluate(dashboard, `(globalThis.__run1 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:2,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run1 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run1'), (value) => value === true);
   const markSentDuring1 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).slice(markSentBefore1);
-  const bulkAfterRun1 = await evaluate(dashboard, `({ rows: document.querySelectorAll('#bulk-contacts-body tr:not(.empty)').length, status: document.querySelector('#bulk-status').textContent })`);
+  // Also checks #bulk-recipient-count/#bulk-contact-count reflect the server's true remaining total (0) after run()'s
+  // own loadBulkContacts(1) resync, not a value corrupted down to the (now-empty) current page array's length.
+  const bulkAfterRun1 = await evaluate(dashboard, `({ rows: document.querySelectorAll('#bulk-contacts-body tr:not(.empty)').length, status: document.querySelector('#bulk-status').textContent,
+    recipientCount: document.querySelector('#bulk-recipient-count').textContent, contactCount: document.querySelector('#bulk-contact-count').textContent })`);
   if (markSentDuring1.length !== 2 || markSentDuring1.map((item) => item.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1]).sort().join() !== '111,222'
-    || bulkAfterRun1.rows !== 0 || !bulkAfterRun1.status.includes('2')) {
+    || bulkAfterRun1.rows !== 0 || !bulkAfterRun1.status.includes('2') || bulkAfterRun1.recipientCount !== '0' || bulkAfterRun1.contactCount !== '0') {
     throw Error('Bulk send scenario 1 (normal run) failed: ' + JSON.stringify({ markSentDuring1, bulkAfterRun1 }));
   }
-  console.log('Bulk send: run() sends to both unsent contacts, marks each sent once, empties the contact list');
+  console.log('Bulk send: run() sends to both unsent contacts, marks each sent once, empties the contact list and resyncs the displayed counts');
 
   // Scenario 2: the backend's mark-sent fails every time. The message already went out for contact 1, so the exhausted
   // retry must halt the WHOLE run (not skip to contact 2) — never let a sent message go untracked.
@@ -445,18 +455,24 @@ try {
   }
   console.log('Bulk send: exhausted mark-sent retries halt the whole run after exactly one tab, nothing left marked sent');
 
-  // Scenario 3: recipientCount larger than the unsent pool still finishes (does not hang), sending to every contact.
+  // Scenario 3: recipientCount larger than the unsent pool still finishes (does not hang), sending to every contact
+  // EXACTLY ONCE EACH — the CRM fixture's sync history has a duplicate row for "222" (an earlier, unrelated
+  // full-scan-resume test resynced it, and the fixture's GET handler doesn't dedupe), so this is also the regression
+  // test for fetchBatch's own de-dup: without it, "222" would be queued and messaged twice in a single run.
   sentIds.clear();
+  const markSentBefore3 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).length;
+  const opensBefore3 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
   await evaluate(dashboard, `(globalThis.__run3 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:50,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run3 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run3'), (value) => value === true);
-  // (The CRM fixture's GET handler re-derives "unsent" from the raw sync history without deduping by conversation_id,
-  // so after the earlier full-scan-resume test resynced "222" a second time, the pool fetchBatch sees here has 3 raw
-  // rows for 2 unique contacts — a fixture quirk, not a bulk-send bug. What matters is every unique contact got sent.)
+  const markSentDuring3 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).slice(markSentBefore3);
+  const opensAfter3 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
   const statusClass3 = await evaluate(dashboard, `document.querySelector('#bulk-status').className`);
-  if (sentIds.size !== 2 || !sentIds.has('111') || !sentIds.has('222') || !statusClass3.includes('success')) {
-    throw Error('Bulk send scenario 3 (recipientCount over pool size) failed: ' + JSON.stringify({ sentIds: [...sentIds], statusClass3 }));
+  if (markSentDuring3.length !== 2 || markSentDuring3.map((item) => item.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1]).sort().join() !== '111,222'
+    || opensAfter3 - opensBefore3 !== 2 || sentIds.size !== 2 || !statusClass3.includes('success')) {
+    throw Error('Bulk send scenario 3 (recipientCount over pool size, duplicate sync row) failed: '
+      + JSON.stringify({ markSentDuring3, opened: opensAfter3 - opensBefore3, sentIds: [...sentIds], statusClass3 }));
   }
-  console.log('Bulk send: recipientCount above the unsent pool size still finishes, sending to every available contact');
+  console.log('Bulk send: recipientCount above the unsent pool size still finishes, messaging each distinct contact exactly once despite a duplicate sync row');
 
   // Scenario 4: stop() while the first contact's tab is still open must prevent a second tab from ever opening.
   sentIds.clear();
@@ -478,8 +494,10 @@ try {
   await evaluate(dashboard, `(globalThis.__run5 = null, BananaBulkSend.run({text:'Chào',image:{base64:${JSON.stringify(pngBase64)},mime:'image/png'},recipientCount:1,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run5 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run5'), (value) => value === true);
   messengerPage = buildMessengerPage(true);
-  const status5 = await evaluate(dashboard, `document.querySelector('#bulk-status').textContent`);
-  if (sentIds.size !== 0 || !status5.includes('0/1')) {
+  // Checks the FINAL status (text and class), not just that the contact stayed unsent — a per-contact skip message
+  // that gets silently overwritten by a success-styled "done" summary would hide the failure from the operator.
+  const status5 = await evaluate(dashboard, `({ text: document.querySelector('#bulk-status').textContent, className: document.querySelector('#bulk-status').className })`);
+  if (sentIds.size !== 0 || !status5.text.includes('0/1') || status5.className.includes('success') || !status5.className.includes('error')) {
     throw Error('Bulk send scenario 5 (missing attach input) failed: ' + JSON.stringify({ sentIds: [...sentIds], status5 }));
   }
   await evaluate(dashboard, `(globalThis.__run5b = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:1,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run5b = true; }), true)`);
@@ -507,6 +525,23 @@ try {
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run6'), (value) => value === true);
   if (attachCount6 !== 2) throw Error('Bulk send scenario 6 (repeat re-attach) failed: attach listener fired ' + attachCount6 + ' time(s), expected 2');
   console.log('Bulk send: messagesPerContact repeats re-attach the image each time, not just once');
+
+  // Scenario 7 (added on review): messagesPerContact: 2, repeat 1 sends but repeat 2 fails (the fixture's Send button
+  // removes the composer right after its first click). The contact already received one real message, so it MUST
+  // still be marked sent — a partial send is still a send — and the final status must warn instead of claiming
+  // silent success.
+  sentIds.clear();
+  messengerPage = buildMessengerPage(true, true);
+  const markSentBefore7 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).length;
+  await evaluate(dashboard, `(globalThis.__run7 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:1,messagesPerContact:2,delaySeconds:0.05}).then(() => { globalThis.__run7 = true; }), true)`);
+  await pollUntil(() => evaluate(dashboard, 'globalThis.__run7'), (value) => value === true);
+  messengerPage = buildMessengerPage(true, false);
+  const markSentDuring7 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).slice(markSentBefore7);
+  const status7 = await evaluate(dashboard, `({ text: document.querySelector('#bulk-status').textContent, className: document.querySelector('#bulk-status').className })`);
+  if (markSentDuring7.length !== 1 || sentIds.size !== 1 || status7.className.includes('success') || !status7.className.includes('error')) {
+    throw Error('Bulk send scenario 7 (partial-send tracking) failed: ' + JSON.stringify({ markSentDuring7, sentIds: [...sentIds], status7 }));
+  }
+  console.log('Bulk send: a mid-repeat send failure after a real send still marks the contact sent, with a non-success status warning the operator');
 } finally {
   socket?.close();
   browser.kill();
