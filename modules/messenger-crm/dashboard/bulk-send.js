@@ -57,6 +57,20 @@ bulkListUrlInput.addEventListener("change", () => {
   clearSelection();
   if (!running) loadBulkContacts(1);
 });
+
+// Identifies a message by its text and image. The CRM keeps the key of each contact's last message, so a contact is
+// never sent the same message twice in a row. Undefined while nothing is composed: only never-messaged contacts are listed.
+async function messageKey(text, image) {
+  if (!text && !image) return undefined;
+  const bytes = new TextEncoder().encode(JSON.stringify([text, image?.base64 || ""]));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+async function composedMessageKey() {
+  const file = bulkMessageImage.files[0];
+  return messageKey(bulkMessageText.value.trim(), file && await fileToImage(file).catch(() => null));
+}
+
 const bulkLoadButton = document.querySelector("#bulk-load-button");
 bulkLoadButton.addEventListener("click", async () => {
   bulkLoadButton.disabled = true;
@@ -167,7 +181,7 @@ async function loadBulkContacts(page) {
     const settings = await bulkSettings();
     if (!BananaMessengerSettings.isComplete(settings)) throw new Error("bulk-not-configured");
     bulkPrevButton.disabled = bulkNextButton.disabled = true;
-    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE, listUrl: bulkListUrlInput.value.trim() });
+    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE, listUrl: bulkListUrlInput.value.trim(), messageKey: await composedMessageKey() });
     bulkContacts = result.data;
     bulkCurrentPage = result.current_page;
     bulkLastPage = Math.max(1, result.last_page);
@@ -268,11 +282,11 @@ function fileToImage(file) {
 // De-duplicates by conversation_id while assembling the batch: the backend can return the same conversation twice
 // across pages (e.g. tied last_message_at values from one sync batch), and a duplicate row must not consume a
 // recipient slot or queue the same real contact for a second message in one run.
-async function fetchBatch(settings, count) {
+async function fetchBatch(settings, count, key) {
   const seen = new Set();
   const contacts = [];
   for (let page = 1; contacts.length < count; page++) {
-    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: 100, listUrl: bulkListUrlInput.value.trim() });
+    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: 100, listUrl: bulkListUrlInput.value.trim(), messageKey: key });
     for (const contact of result.data) {
       if (seen.has(contact.conversation_id)) continue;
       seen.add(contact.conversation_id);
@@ -318,15 +332,15 @@ async function sendAllRepeats(tabId, text, image, conversationId, accountName, r
 // attemptId is reused across every retry of the same contact so the (idempotent) backend never records two
 // mark-sent attempts for one send. Exhausting retries throws, which run() treats as a reason to halt the whole
 // run rather than move on: the message already went out, so silently skipping would drop it from tracking.
-async function markSentWithRetry(settings, conversationId, message) {
+async function markSentWithRetry(settings, conversationId, message, key) {
   const attemptId = crypto.randomUUID();
   for (let tries = 1; ; tries++) {
-    try { return await BananaCrmApi.markSent(settings, conversationId, attemptId, message); }
+    try { return await BananaCrmApi.markSent(settings, conversationId, attemptId, message, key); }
     catch (error) { if (tries >= 3) throw error; await wait(500); }
   }
 }
 
-// contacts: the ticked ones; without any, the first recipientCount unsent contacts are used.
+// contacts: the ticked ones; without any, the first recipientCount contacts whose last message was not this one.
 async function run({ text, image, contacts = [], recipientCount, messagesPerContact, delaySeconds, accountName }) {
   if (running) return;
   running = true;
@@ -353,7 +367,10 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
   let sentButUnmarked = null;
   try {
     const settings = await bulkSettings(accountName);
-    const queue = contacts.length ? contacts : await fetchBatch(settings, recipientCount);
+    const key = await messageKey(text, image);
+    const queue = contacts.length ? contacts.filter((contact) => contact.last_sent_message_key !== key) : await fetchBatch(settings, recipientCount, key);
+    if (!queue.length) { report(t("crm.bulk.noneLeft"), "error"); return; }
+    for (const contact of contacts) if (!queue.includes(contact)) fail("crm.bulk.sameMessage", { name: contact.contact_name });
     let sent = 0;
     for (const [index, contact] of queue.entries()) {
       if (stopRequested) break;
@@ -382,7 +399,7 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
           // At least one repeat sent, or may have: track it as sent even if a later repeat failed. Wrongly treating it
           // as unsent would message the same person again on the next run.
           sentButUnmarked = contact;
-          await markSentWithRetry(settings, contact.conversation_id, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"));
+          await markSentWithRetry(settings, contact.conversation_id, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"), key);
           sentButUnmarked = null;
           removeContactRow(contact.conversation_id);
           sent++;
@@ -437,6 +454,8 @@ window.addEventListener("beforeunload", (event) => {
 });
 bulkMessageText.addEventListener("input", renderPreview);
 bulkMessageImage.addEventListener("change", renderPreview);
+// Who may be sent to depends on the message, so the list follows it.
+for (const input of [bulkMessageText, bulkMessageImage]) input.addEventListener("change", () => { if (!running) loadBulkContacts(1); });
 bulkPrevButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage - 1));
 bulkNextButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage + 1));
 bulkSendButton.addEventListener("click", async () => {

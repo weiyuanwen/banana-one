@@ -31,23 +31,24 @@
   }
 
   // listUrl: a full URL to use instead of the CRM's own contact list (same token, same response shape); it keeps its query.
-  async function listUnsent(settings, { page = 1, perPage = 20, since, until, listUrl, includeSent = false } = {}) {
+  async function listUnsent(settings, { page = 1, perPage = 20, since, until, listUrl, includeSent = false, messageKey } = {}) {
     const base = listUrl || settings.apiBase + "/messenger/contacts";
     if (listUrl && !(URL.canParse(listUrl) && /^https?:/i.test(listUrl))) throw new Error("list-url-invalid");
     const url = new URL(base);
     const query = url.searchParams;
     for (const [key, value] of Object.entries({ facebook_account_name: settings.accountName, page, per_page: perPage, unsent_only: "1" })) query.set(key, value);
     if (includeSent) query.delete("unsent_only");
+    if (messageKey) query.set("message_key", messageKey);
     if (since) query.set("last_message_from", since);
     if (until) query.set("last_message_to", until);
     return request(settings, url.href);
   }
 
-  function markSent(settings, conversationId, attemptId, message) {
+  function markSent(settings, conversationId, attemptId, message, messageKey) {
     return request(settings, "/messenger/contacts/" + conversationId + "/mark-sent", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ facebook_account_name: settings.accountName, attempt_id: attemptId, message })
+      body: JSON.stringify({ facebook_account_name: settings.accountName, attempt_id: attemptId, message, message_key: messageKey })
     });
   }
 

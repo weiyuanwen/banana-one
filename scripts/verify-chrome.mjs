@@ -150,6 +150,7 @@ let decoyClicks = 0;
 const conversationHits = [];
 const crmRequests = [];
 const sentIds = new Set();
+const sentKeys = new Map(); // message_key of each contact's last send
 let failMarkSent = false; // Task 4 scenario: the backend's mark-sent call fails every time, to prove exhausted retries halt the whole run.
 let failListAfterMarkSent = false; // The whole backend goes down at the moment mark-sent is called: list requests fail from then on too.
 let listDown = false;
@@ -166,13 +167,17 @@ const crmServer = createServer((req, res) => {
     if (req.method === 'POST' && /\/mark-sent$/.test(req.url)) {
       if (failMarkSent) { listDown = failListAfterMarkSent; res.statusCode = 500; return res.end(JSON.stringify({ error: 'mark-sent-failed' })); }
       sentIds.add(req.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1]);
+      sentKeys.set(req.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1], JSON.parse(body).message_key);
       return res.end(JSON.stringify({ sent_count: 1, last_sent_at: new Date().toISOString() }));
     }
     if (req.method === 'POST') return res.end(JSON.stringify({ created: JSON.parse(body).contacts.length, updated: 0 }));
     if (listDown) { res.statusCode = 500; return res.end(JSON.stringify({ error: 'down' })); }
     let saved = crmRequests.filter((item) => item.method === 'POST' && !/\/mark-sent$/.test(item.url)).flatMap((item) => item.body.contacts.map((contact) => ({ ...contact, account: item.body.facebook_account_name })));
     saved = saved.filter((contact) => contact.account === new URL(req.url, 'http://x').searchParams.get('facebook_account_name')); // like the backend
-    if (req.url.includes('unsent_only=1')) saved = saved.filter((contact) => !sentIds.has(contact.conversation_id));
+    if (req.url.includes('unsent_only=1')) {
+      const key = new URL(req.url, 'http://x').searchParams.get('message_key');
+      saved = saved.filter(({ conversation_id: id }) => !sentIds.has(id) || (key && sentKeys.get(id) && sentKeys.get(id) !== key));
+    }
     res.end(JSON.stringify({ data: saved.map((contact) => ({ ...contact, phone: null, customer_name: null })), current_page: 1, last_page: 1, total: saved.length }));
   });
 });
@@ -528,6 +533,8 @@ try {
   if (part(1)) {
   // Scenario 1: a normal run sends to both unsent contacts, marks each sent exactly once, and empties the bulk list.
   sentIds.clear();
+  // The displayed list follows the composed message, so the composer must hold the one this run sends.
+  await evaluate(dashboard, `(document.querySelector('#bulk-message-text').value = 'Chào', document.querySelector('#bulk-message-image').value = '', true)`);
   const markSentBefore1 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).length;
   await evaluate(dashboard, `(globalThis.__run1 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:2,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run1 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run1'), (value) => value === true);
@@ -575,6 +582,22 @@ try {
       + JSON.stringify({ markSentDuring3, opened: opensAfter3 - opensBefore3, sentIds: [...sentIds], statusClass3 }));
   }
   console.log('Bulk send: recipientCount above the unsent pool size still finishes, messaging each distinct contact exactly once despite a duplicate sync row');
+
+  // Both contacts just got "Chào": the same message again reaches nobody, even ticked ones; a different one reaches both.
+  const runAndMarks = async (options) => {
+    const before = crmRequests.length;
+    await evaluate(dashboard, `(globalThis.__runSame = null, BananaBulkSend.run({image:null,recipientCount:50,messagesPerContact:1,delaySeconds:0.05,...${JSON.stringify(options)}}).then(() => { globalThis.__runSame = true; }), true)`);
+    await pollUntil(() => evaluate(dashboard, 'globalThis.__runSame'), (value) => value === true);
+    return crmRequests.slice(before).filter((item) => /\/mark-sent$/.test(item.url)).map((item) => item.body.message);
+  };
+  const ticked = [{ conversation_id: '111', contact_name: 'A', conversation_url: adsOrigin + '/messages/t/111', last_sent_message_key: sentKeys.get('111') }];
+  const same = [await runAndMarks({ text: 'Chào' }), await runAndMarks({ text: 'Chào', contacts: ticked })];
+  const sameStatus = await evaluate(dashboard, `document.querySelector('#bulk-status').textContent`);
+  const different = await runAndMarks({ text: 'Khác' });
+  if (same.flat().length || !sameStatus.includes('Không gửi') || different.join() !== 'Khác,Khác') {
+    throw Error('Bulk send same-message block failed: ' + JSON.stringify({ same, sameStatus, different }));
+  }
+  console.log('Bulk send: a contact whose last message is identical is not sent to again; a different message is, and its text is recorded');
 
   // Scenario 4: stop() while the first contact's tab is still open must prevent a second tab from ever opening.
   sentIds.clear();
@@ -825,6 +848,7 @@ try {
   if (nobody.rows || !nobody.text.includes('Chưa có khách nào được lưu theo profile “Tên Sai”')) throw Error('Unknown profile not explained: ' + JSON.stringify(nobody));
   await setBulkName('Test Shop');
   sentIds.add('111').add('222');
+  sentKeys.clear();
   const allSent = await loadAndRead('đã được gửi');
   if (allSent.rows || !allSent.text.includes('đều đã được gửi tin nhắn')) throw Error('All-sent list not explained: ' + JSON.stringify(allSent));
   console.log('Bulk tab: an empty list says whether the profile has no saved contacts or all were already messaged');
