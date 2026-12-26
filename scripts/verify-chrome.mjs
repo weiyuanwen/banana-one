@@ -325,6 +325,8 @@ try {
   const messengerStatus = await evaluate(popup, `document.querySelector('#messenger-status').textContent`);
   if (!messengerPanel.visible || !messengerStatus.includes('Test Shop')) throw Error('Messenger popup tab failed: ' + JSON.stringify({ messengerPanel, messengerStatus }));
   console.log('Messenger popup tab visible on any page:', messengerStatus);
+  // The Bulk tab's own account-name confirmation is scoped separately from the Scan tab's settings.accountName.
+  await evaluate(popup, `chrome.storage.local.set({ 'banana.messenger.bulkAccountName': 'Test Shop' })`);
   const dashboard = await page(`chrome-extension://${id}/modules/messenger-crm/dashboard/dashboard.html`);
   await new Promise((done) => setTimeout(done, 800));
   const table = await evaluate(dashboard, `({ rows: document.querySelectorAll('#contacts-body tr:not(.empty)').length, total: document.querySelector('#contact-count').textContent,
@@ -609,7 +611,7 @@ try {
     const marksBefore = crmRequests.filter((item) => /\/mark-sent$/.test(item.url)).length;
     const hitsBefore = conversationHits.length;
     const expression = typeof start === 'string' ? start
-      : `BananaBulkSend.run(${JSON.stringify({ text: 'Chào', image: null, recipientCount: 1, messagesPerContact: 1, delaySeconds: 0.05, ...start })})`;
+      : `BananaBulkSend.run(${JSON.stringify({ text: 'Chào', image: null, accountName: 'Test Shop', recipientCount: 1, messagesPerContact: 1, delaySeconds: 0.05, ...start })})`;
     await evaluate(dashboard, `(document.querySelector('#bulk-status').textContent = '', ${expression}, true)`);
     // Finished = a final status is showing and the Stop button is hidden again.
     const finished = await pollUntil(() => evaluate(dashboard, `document.querySelector('#bulk-stop-button').hidden && document.querySelector('#bulk-status').textContent !== ''`), Boolean, 300);
@@ -676,6 +678,58 @@ try {
   hangConversation = null;
   expectBulk('a tab that never loads skips that contact and the run continues', bulk,
     bulk.marked === '222' && bulk.text.includes('Khách A') && bulk.text.includes('tải quá lâu') && bulk.text.includes('1/2'));
+
+  // Bulk tab's own account-name field is scoped separately from the Scan tab's settings.accountName: changing one
+  // must never touch the other's stored value.
+  await evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = 'Someone Else',
+    document.querySelector('#bulk-account-name').dispatchEvent(new Event('change')), true)`);
+  await new Promise((done) => setTimeout(done, 100));
+  const scoping = await evaluate(popup, `chrome.storage.local.get(['banana.messenger.accountName', 'banana.messenger.bulkAccountName'])`);
+  if (scoping['banana.messenger.accountName'] !== 'Test Shop' || scoping['banana.messenger.bulkAccountName'] !== 'Someone Else') {
+    throw Error('Bulk account name scoping failed: ' + JSON.stringify(scoping));
+  }
+  console.log('Bulk tab: its own account-name field is stored separately from the Scan tab\'s');
+  await evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = 'Test Shop',
+    document.querySelector('#bulk-account-name').dispatchEvent(new Event('change')), true)`);
+
+  // Single-link send: one pasted Messenger link, the shared composed text+image, no CRM call at all.
+  const hitsBeforeSingle = conversationHits.length;
+  const marksBeforeSingle = crmRequests.filter((item) => /\/mark-sent$/.test(item.url)).length;
+  await evaluate(dashboard, `(document.querySelector('#bulk-message-text').value = 'Chào',
+    document.querySelector('#bulk-single-link').value = ${JSON.stringify(adsOrigin + '/messages/t/333')},
+    document.querySelector('#bulk-single-send-button').click(), true)`);
+  await pollUntil(() => evaluate(dashboard, `document.querySelector('#bulk-single-status').textContent`), (text) => !!text && text !== 'Đang gửi…');
+  const single = await evaluate(dashboard, `({ text: document.querySelector('#bulk-single-status').textContent, className: document.querySelector('#bulk-single-status').className })`);
+  if (!single.className.includes('success') || conversationHits.slice(hitsBeforeSingle).map((hit) => hit.id).join() !== '333'
+    || crmRequests.filter((item) => /\/mark-sent$/.test(item.url)).length !== marksBeforeSingle) {
+    throw Error('Single-link send failed: ' + JSON.stringify({ single, hits: conversationHits.slice(hitsBeforeSingle) }));
+  }
+  console.log('Bulk tab: a single pasted Messenger link is sent to directly, with no CRM tracking at all');
+
+  // An invalid link is rejected before anything opens.
+  const hitsBeforeInvalid = conversationHits.length;
+  await evaluate(dashboard, `(document.querySelector('#bulk-single-link').value = 'not-a-messenger-link',
+    document.querySelector('#bulk-single-send-button').click(), true)`);
+  await new Promise((done) => setTimeout(done, 200));
+  const invalidLink = await evaluate(dashboard, `document.querySelector('#bulk-single-status').textContent`);
+  if (!invalidLink.includes('Link không hợp lệ') || conversationHits.length !== hitsBeforeInvalid) {
+    throw Error('Invalid single link was not rejected: ' + JSON.stringify({ invalidLink, hits: conversationHits.slice(hitsBeforeInvalid) }));
+  }
+  console.log('Bulk tab: an invalid single-link URL is rejected without opening a tab');
+
+  // An empty account-name field blocks a single-link send, same as it blocks a bulk run.
+  await evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = '',
+    document.querySelector('#bulk-single-link').value = ${JSON.stringify(adsOrigin + '/messages/t/333')},
+    document.querySelector('#bulk-single-send-button').click(), true)`);
+  await new Promise((done) => setTimeout(done, 200));
+  const hitsBeforeNoAccount = conversationHits.length;
+  const noAccount = await evaluate(dashboard, `document.querySelector('#bulk-single-status').textContent`);
+  if (!noAccount.includes('tên profile') || conversationHits.length !== hitsBeforeNoAccount) {
+    throw Error('Empty account name did not block single-link send: ' + JSON.stringify(noAccount));
+  }
+  console.log('Bulk tab: an empty account-name field blocks a single-link send');
+  await evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = 'Test Shop',
+    document.querySelector('#bulk-account-name').dispatchEvent(new Event('change')), true)`);
 } finally {
   socket?.close();
   browser.kill();

@@ -16,8 +16,34 @@ const bulkMessagesPerContact = document.querySelector("#bulk-messages-per-contac
 const bulkDelaySeconds = document.querySelector("#bulk-delay-seconds");
 const bulkSendButton = document.querySelector("#bulk-send-button");
 const bulkStopButton = document.querySelector("#bulk-stop-button");
+const bulkAccountNameInput = document.querySelector("#bulk-account-name");
+const bulkSingleLinkInput = document.querySelector("#bulk-single-link");
+const bulkSingleSendButton = document.querySelector("#bulk-single-send-button");
+const bulkSingleStatusBox = document.querySelector("#bulk-single-status");
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function bulkSingleStatus(message, kind) {
+  bulkSingleStatusBox.textContent = message;
+  bulkSingleStatusBox.className = "status " + (kind || "");
+}
+
+// Scoped to this tab only (not the Scan tab's shared settings.accountName): the operator may confirm a different
+// profile here than the one used for scanning.
+const BULK_ACCOUNT_KEY = "banana.messenger.bulkAccountName";
+async function loadBulkAccountName() {
+  const values = await chrome.storage.local.get(BULK_ACCOUNT_KEY);
+  bulkAccountNameInput.value = values[BULK_ACCOUNT_KEY] || "";
+}
+bulkAccountNameInput.addEventListener("change", () => {
+  chrome.storage.local.set({ [BULK_ACCOUNT_KEY]: bulkAccountNameInput.value.trim() });
+});
+
+// Accepts the real facebook.com URL and the test fixture's host:port form; requires a numeric conversation id.
+function extractConversationId(url) {
+  const match = String(url || "").trim().match(/^https:\/\/(?:www\.)?facebook\.com(?::\d+)?\/messages\/t\/(\d+)\/?$/);
+  return match ? match[1] : null;
+}
 
 let bulkContacts = [];
 let bulkCurrentPage = 1;
@@ -191,7 +217,7 @@ async function markSentWithRetry(settings, conversationId) {
   }
 }
 
-async function run({ text, image, recipientCount, messagesPerContact, delaySeconds }) {
+async function run({ text, image, recipientCount, messagesPerContact, delaySeconds, accountName }) {
   if (running) return;
   running = true;
   stopRequested = false;
@@ -231,7 +257,7 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
           // tab (from tabs.create) is a snapshot from before navigation; its .url is still blank at this point,
           // which makes ensureScanner's site check fail every time. Re-fetch the live tab for its real .url.
           await BananaMessengerDashboard.ensureScanner(await chrome.tabs.get(tab.id));
-          result = await sendAllRepeats(tab.id, text, image, contact.conversation_id, settings.accountName, messagesPerContact);
+          result = await sendAllRepeats(tab.id, text, image, contact.conversation_id, accountName, messagesPerContact);
         } catch (error) {
           // sendAllRepeats never throws, so nothing was sent to this contact yet: skip it, not the whole run.
           result = { ok: false, error: error.message, sentCount: 0 };
@@ -302,6 +328,8 @@ bulkMessageImage.addEventListener("change", renderPreview);
 bulkPrevButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage - 1));
 bulkNextButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage + 1));
 bulkSendButton.addEventListener("click", async () => {
+  const accountName = bulkAccountNameInput.value.trim();
+  if (!accountName) { bulkStatus(t("crm.needAccount"), "error"); bulkAccountNameInput.focus(); return; }
   const text = bulkMessageText.value.trim();
   const file = bulkMessageImage.files[0];
   if (!text && !file) { bulkStatus(t("crm.sendEmpty"), "error"); bulkMessageText.focus(); return; }
@@ -311,6 +339,7 @@ bulkSendButton.addEventListener("click", async () => {
   run({
     text,
     image,
+    accountName,
     recipientCount: Math.max(1, Math.floor(Number(bulkRecipientCount.value)) || 1),
     messagesPerContact: Math.max(1, Number(bulkMessagesPerContact.value) || 1),
     // 10s is the stated floor (also the #bulk-delay-seconds min="10" HTML hint): clamp here too, since a typed
@@ -320,9 +349,41 @@ bulkSendButton.addEventListener("click", async () => {
 });
 bulkStopButton.addEventListener("click", () => stop());
 
+// Ad hoc single send: one pasted Messenger link, the same composed text+image, no CRM involvement at all —
+// never calls markSent, never touches bulkContacts/bulkTotalUnsent.
+bulkSingleSendButton.addEventListener("click", async () => {
+  const accountName = bulkAccountNameInput.value.trim();
+  if (!accountName) { bulkSingleStatus(t("crm.needAccount"), "error"); bulkAccountNameInput.focus(); return; }
+  const conversationId = extractConversationId(bulkSingleLinkInput.value);
+  if (!conversationId) { bulkSingleStatus(t("crm.bulk.singleInvalidLink"), "error"); bulkSingleLinkInput.focus(); return; }
+  const text = bulkMessageText.value.trim();
+  const file = bulkMessageImage.files[0];
+  if (!text && !file) { bulkSingleStatus(t("crm.sendEmpty"), "error"); bulkMessageText.focus(); return; }
+  let image = null;
+  try { if (file) image = await fileToImage(file); }
+  catch { bulkSingleStatus(t("crm.bulk.imageError"), "error"); return; }
+  bulkSingleSendButton.disabled = true;
+  bulkSingleStatus(t("crm.bulk.singleSending"));
+  let tab = null;
+  try {
+    tab = await chrome.tabs.create({ url: bulkSingleLinkInput.value.trim(), active: true });
+    await BananaMessengerDashboard.waitForMessengerTab(tab.id);
+    await BananaMessengerDashboard.ensureScanner(await chrome.tabs.get(tab.id));
+    const result = await sendAllRepeats(tab.id, text, image, conversationId, accountName, 1);
+    if (!result.ok) throw new Error(result.error);
+    bulkSingleStatus(t("crm.bulk.singleSent"), "success");
+  } catch (error) {
+    bulkSingleStatus(t("crm.bulk.singleFailed", { error: errorMessage(error) }), "error");
+  } finally {
+    if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
+    bulkSingleSendButton.disabled = false;
+  }
+});
+
 BananaI18n.onChange(() => renderBulkContacts());
 
 renderBulkContacts();
 loadBulkContacts(1);
+loadBulkAccountName();
 
 globalThis.BananaBulkSend = { renderPreview, loadContacts: loadBulkContacts, run, stop };

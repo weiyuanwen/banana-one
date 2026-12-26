@@ -81,6 +81,7 @@
           <img id="bulk-preview-image" hidden alt="">
         </div>
         <div class="bulk-config">
+          <label class="field"><span data-i18n="crm.bulk.accountLabel">Tên profile Facebook cần xác nhận</span><input id="bulk-account-name" data-i18n-placeholder="crm.accountPlaceholder" autocomplete="off"></label>
           <label class="field"><span data-i18n="crm.bulk.messageLabel">Nội dung tin nhắn</span><textarea id="bulk-message-text" rows="6" data-i18n-placeholder="crm.bulk.messagePlaceholder"></textarea></label>
           <label class="field"><span data-i18n="crm.bulk.imageLabel">Ảnh đính kèm (tuỳ chọn)</span><input type="file" id="bulk-message-image" accept="image/*"></label>
           <label class="field"><span data-i18n="crm.bulk.recipients">Số người nhận</span><input type="number" id="bulk-recipient-count" min="1" value="1"></label>
@@ -89,6 +90,10 @@
           <button class="button primary" id="bulk-send-button"><span class="spark">✳</span> <span data-i18n="crm.bulk.send">Gửi hàng loạt</span></button>
           <button class="button secondary" id="bulk-stop-button" data-i18n="crm.bulk.stop" hidden>■ Dừng gửi</button>
           <div class="status" id="bulk-status" role="status" aria-live="polite"></div>
+          <div class="section-heading"><div><h2 data-i18n="crm.bulk.singleHeading">Gửi tới 1 link</h2></div></div>
+          <label class="field"><span data-i18n="crm.bulk.singleLinkLabel">Link Messenger</span><input id="bulk-single-link" data-i18n-placeholder="crm.bulk.singleLinkPlaceholder" autocomplete="off"></label>
+          <button class="button secondary" id="bulk-single-send-button" data-i18n="crm.bulk.singleSend">Gửi tới link này</button>
+          <div class="status" id="bulk-single-status" role="status" aria-live="polite"></div>
         </div>
       </div>
     </section>
