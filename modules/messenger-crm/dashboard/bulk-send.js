@@ -39,6 +39,18 @@ bulkAccountNameInput.addEventListener("change", () => {
   chrome.storage.local.set({ [BULK_ACCOUNT_KEY]: bulkAccountNameInput.value.trim() });
 });
 
+// Where this tab gets its contacts. Empty = the CRM API from the connection settings, whose token is used either way.
+const BULK_LIST_URL_KEY = "banana.messenger.bulkListUrl";
+const bulkListUrlInput = document.querySelector("#bulk-list-url");
+async function loadBulkListUrl() {
+  const values = await chrome.storage.local.get(BULK_LIST_URL_KEY);
+  bulkListUrlInput.value = values[BULK_LIST_URL_KEY] || "";
+}
+bulkListUrlInput.addEventListener("change", () => {
+  chrome.storage.local.set({ [BULK_LIST_URL_KEY]: bulkListUrlInput.value.trim() });
+  if (!running) loadBulkContacts(1);
+});
+
 // Accepts the real facebook.com URL and the test fixture's host:port form; requires a numeric conversation id.
 function extractConversationId(url) {
   const match = String(url || "").trim().match(/^https:\/\/(?:www\.)?facebook\.com(?::\d+)?\/messages\/t\/(\d+)\/?$/);
@@ -58,8 +70,10 @@ let bulkTotalUnsent = 0;
 // True while #bulk-status shows a run's halt/failure report. That report can name a contact at risk of a double send,
 // so a failing list reload (likely, if the backend being down caused the halt) must not replace it.
 let runWarningShown = false;
+let listErrorShown = false; // #bulk-status shows a list-load error: the next successful load clears it.
 
 function bulkStatus(message, kind) {
+  listErrorShown = false;
   bulkStatusBox.textContent = message;
   bulkStatusBox.className = "status " + (kind || "");
 }
@@ -70,17 +84,21 @@ function bulkStatus(message, kind) {
 async function loadBulkContacts(page) {
   try {
     const settings = await BananaMessengerSettings.get();
-    if (!BananaMessengerSettings.isComplete(settings)) return;
+    if (!BananaMessengerSettings.isComplete(settings)) throw new Error("bulk-not-configured");
     bulkPrevButton.disabled = bulkNextButton.disabled = true;
-    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE });
+    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE, listUrl: bulkListUrlInput.value.trim() });
     bulkContacts = result.data;
     bulkCurrentPage = result.current_page;
     bulkLastPage = Math.max(1, result.last_page);
     bulkTotalUnsent = result.total;
     bulkContactCount.textContent = String(bulkTotalUnsent);
     renderBulkContacts();
+    if (listErrorShown) bulkStatus("");
   } catch (error) {
-    if (!runWarningShown) bulkStatus(errorMessage(error), "error");
+    if (!runWarningShown) {
+      bulkStatus(errorMessage(error), "error");
+      listErrorShown = true;
+    }
     renderBulkContacts();
   }
 }
@@ -163,7 +181,7 @@ async function fetchBatch(count) {
   const seen = new Set();
   const contacts = [];
   for (let page = 1; contacts.length < count; page++) {
-    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: 100 });
+    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: 100, listUrl: bulkListUrlInput.value.trim() });
     for (const contact of result.data) {
       if (seen.has(contact.conversation_id)) continue;
       seen.add(contact.conversation_id);
@@ -383,7 +401,7 @@ bulkSingleSendButton.addEventListener("click", async () => {
 BananaI18n.onChange(() => renderBulkContacts());
 
 renderBulkContacts();
-loadBulkContacts(1);
+loadBulkListUrl().then(() => loadBulkContacts(1));
 loadBulkAccountName();
 
 globalThis.BananaBulkSend = { renderPreview, loadContacts: loadBulkContacts, run, stop };

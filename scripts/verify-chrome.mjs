@@ -521,8 +521,8 @@ try {
     if (url.includes('/messages/t/') && !url.endsWith('/messages/t/')) globalThis.__messengerOpens.push(tab.id);
   }), true)`);
 
-  // The send scenarios are slow (each send really waits), and the groups below do not depend on each other. PART=1..5
-  // runs one group, so five processes can cover them in parallel; without PART everything runs.
+  // The send scenarios are slow (each send really waits), and the groups below do not depend on each other. PART=1..6
+  // runs one group, so six processes can cover them in parallel; without PART everything runs.
   const part = (number) => !process.env.PART || process.env.PART === String(number);
   if (part(1)) {
   // Scenario 1: a normal run sends to both unsent contacts, marks each sent exactly once, and empties the bulk list.
@@ -763,6 +763,36 @@ try {
 
   }
   if (part(5)) {
+  // The list API link: its own URL (query kept), the shared token, used by the list and by a run; mark-sent stays on the CRM API.
+  const setListUrl = (url) => evaluate(dashboard, `(document.querySelector('#bulk-list-url').value = ${JSON.stringify(url)},
+    document.querySelector('#bulk-list-url').dispatchEvent(new Event('change')), true)`);
+  const lastList = () => crmRequests.findLast((item) => item.method === 'GET');
+  const isCustom = (item) => item.url.startsWith('/api/custom/people?group=vip&') && item.url.includes('unsent_only=1') && item.authorization === 'Bearer verify-token';
+  sentIds.clear();
+  await setListUrl(crmApi + '/custom/people?group=vip');
+  if (!await pollUntil(async () => isCustom(lastList()), Boolean, 20)) throw Error('List API link not used: ' + JSON.stringify(lastList()));
+  const requestsBefore = crmRequests.length;
+  bulk = await bulkScenario({});
+  const during = crmRequests.slice(requestsBefore);
+  expectBulk('the list API link feeds the list and the run, with the shared token', { ...bulk, during }, bulk.marked === '111'
+    && during.filter((item) => item.method === 'GET').every(isCustom) && during.some((item) => item.url === '/api/messenger/contacts/111/mark-sent'));
+  const stored = await evaluate(popup, `chrome.storage.local.get('banana.messenger.bulkListUrl')`);
+  if (stored['banana.messenger.bulkListUrl'] !== crmApi + '/custom/people?group=vip') throw Error('List API link not saved: ' + JSON.stringify(stored));
+  const bulkStatusText = () => evaluate(dashboard, `document.querySelector('#bulk-status').textContent`);
+  await setListUrl('not a link');
+  if (!await pollUntil(bulkStatusText, (text) => text.includes('Link API không hợp lệ'), 20).then((text) => text.includes('Link API không hợp lệ'))) throw Error('Invalid list API link not reported');
+  const sentBeforeEmpty = crmRequests.length;
+  await setListUrl('');
+  if (!await pollUntil(async () => crmRequests.length > sentBeforeEmpty && lastList().url.startsWith('/api/messenger/contacts?'), Boolean, 20)) throw Error('Empty list API link did not fall back to the CRM API');
+  await pollUntil(bulkStatusText, (text) => text === '', 20);
+  if (await bulkStatusText()) throw Error('A stale list error stayed on screen');
+  await evaluate(popup, `chrome.storage.local.set({ 'banana.messenger.apiToken': '' })`);
+  await evaluate(dashboard, `document.querySelector('#bulk-tab').click()`);
+  const missingToken = await pollUntil(bulkStatusText, Boolean, 20);
+  await evaluate(popup, `chrome.storage.local.set({ 'banana.messenger.apiToken': 'verify-token' })`);
+  if (!missingToken.includes('Cài đặt kết nối')) throw Error('Missing API settings not reported: ' + missingToken);
+  console.log('Bulk tab: the list API link is saved, a bad one is reported, an empty one uses the CRM API, missing settings are named');
+
   // Bulk tab's own account-name field is scoped separately from the Scan tab's settings.accountName: changing one
   // must never touch the other's stored value.
   await evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = 'Someone Else',
@@ -815,6 +845,8 @@ try {
   await evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = 'Test Shop',
     document.querySelector('#bulk-account-name').dispatchEvent(new Event('change')), true)`);
 
+  }
+  if (part(6)) {
   // Real Messenger: a Lexical composer behind a CSP, with other "Gửi ..." buttons around the real Send.
   const image = { base64: pngBase64, mime: 'image/png' };
   for (const [label, via, options, message = {}] of [

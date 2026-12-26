@@ -6,7 +6,7 @@
     if (!settings.apiBase || !settings.token) throw new Error("not-configured");
     let response;
     try {
-      response = await fetch(settings.apiBase + path, {
+      response = await fetch(/^https?:/.test(path) ? path : settings.apiBase + path, {
         ...options,
         headers: { Accept: "application/json", Authorization: "Bearer " + settings.token, ...options.headers }
       });
@@ -30,11 +30,16 @@
     return request(settings, "/messenger/contacts?" + query);
   }
 
-  function listUnsent(settings, { page = 1, perPage = 20, since, until } = {}) {
-    const query = new URLSearchParams({ facebook_account_name: settings.accountName, page: String(page), per_page: String(perPage), unsent_only: "1" });
+  // listUrl: a full URL to use instead of the CRM's own contact list (same token, same response shape); it keeps its query.
+  async function listUnsent(settings, { page = 1, perPage = 20, since, until, listUrl } = {}) {
+    const base = listUrl || settings.apiBase + "/messenger/contacts";
+    if (listUrl && !(URL.canParse(listUrl) && /^https?:/i.test(listUrl))) throw new Error("list-url-invalid");
+    const url = new URL(base);
+    const query = url.searchParams;
+    for (const [key, value] of Object.entries({ facebook_account_name: settings.accountName, page, per_page: perPage, unsent_only: "1" })) query.set(key, value);
     if (since) query.set("last_message_from", since);
     if (until) query.set("last_message_to", until);
-    return request(settings, "/messenger/contacts?" + query);
+    return request(settings, url.href);
   }
 
   function markSent(settings, conversationId, attemptId) {
