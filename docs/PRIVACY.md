@@ -1,8 +1,8 @@
 # Banana One Privacy Policy
 
-Effective December 24, 2026
+Effective December 26, 2026
 
-Banana One is a set of sales and advertising tools for businesses on Facebook and Zalo. It lets you replace text displayed on Facebook and Zalo pages in your own browser, adjust the local display of visible campaign fields in Meta Ads Manager, and save the list of people who messaged your Facebook Page or profile to a CRM backend that you configure.
+Banana One is a set of sales and advertising tools for businesses on Facebook and Zalo. It lets you replace text displayed on Facebook and Zalo pages in your own browser, adjust the local display of visible campaign fields in Meta Ads Manager, save the list of people who messaged your Facebook Page or profile to a CRM backend that you configure, and send a message you write to contacts you choose from that list.
 
 ## Data handled
 
@@ -10,7 +10,7 @@ The extension only runs on Facebook and Zalo pages you authorize. On those pages
 
 - **Text editing:** the text you select and the information needed to find it again.
 - **FB Ads:** the visible campaign name, results, cost per result, budget, amount spent, impressions and reach, plus campaign and ad account identifiers when available.
-- **Messenger CRM:** from the Messenger conversation list, each contact's display name, Messenger conversation ID, conversation link, and the relative time label of the last message (for example "5 weeks ago"), which is converted into an approximate date. It also reads the name of the Facebook profile you are using, to confirm it matches the profile you entered. It does not read the content of your conversations. When you use bulk send, the message text you composed, and whether it had an image, is sent to your backend with the contact's sent status.
+- **Messenger CRM:** from the Messenger conversation list, each contact's display name, Messenger conversation ID, conversation link, and the relative time label of the last message (for example "5 weeks ago"), which is converted into an approximate date. It also reads the name of the Facebook profile you are using, to confirm it matches the profile you entered. It does not read the content of your conversations. When you use bulk send, the extension opens each chosen conversation in your browser and sends the text and image you composed through Messenger, after you confirm the recipients and the content. Your backend then receives the message text, whether it had an image, and a fingerprint (hash) of the message used to avoid sending the same message twice, together with the contact's sent status. The image itself is not sent to your backend.
 
 The extension stores authorized website origins, page URLs (including query strings), selected original and replacement text, element selectors, edit counts, saved campaign overrides, your language choice, and the Messenger CRM settings (backend address, access token and profile name) in Chrome's local extension storage. These values may include sensitive information from the pages you choose.
 

@@ -1,6 +1,6 @@
 # Banana One
 
-**One extension. Endless possibilities..** A lightweight Chrome Manifest V3 extension with sales and advertising tools for businesses on Facebook and Zalo: replace page text and Ads Manager display locally, and sync Messenger contacts to your own CRM.
+**One extension. Endless possibilities..** A lightweight Chrome Manifest V3 extension with sales and advertising tools for businesses on Facebook and Zalo: replace page text and Ads Manager display locally, sync Messenger contacts to your own CRM, and message them.
 
 The popup shows the active site and the number of saved edits for that page. Use Ctrl+Shift+E (Control+Shift+E on Mac) to start selecting text, or launch the picker from the popup.
 
@@ -50,7 +50,7 @@ To add a module (for example Zalo): create `modules/<name>/`, add its page scrip
 
 ## Chrome Web Store
 
-**Before the next submission**, update the privacy policy, the store data declarations and the single-purpose description: Messenger CRM sends contact names and conversation IDs to the backend the user configures.
+**Before the next submission**, update the privacy policy, the store data declarations and the single-purpose description: Messenger CRM sends contact names, conversation IDs and the text of bulk-sent messages to the backend the user configures.
 
 The [submission guide](docs/STORE-SUBMISSION.md) includes listing and privacy declarations. The [privacy policy](docs/PRIVACY.md) is also [published online](https://gist.github.com/weiyuanwen/feb18d68a5affc5397aa0278d831c6c3). Run `node scripts/package-store.mjs` to produce a ZIP with the manifest at its root.
 
