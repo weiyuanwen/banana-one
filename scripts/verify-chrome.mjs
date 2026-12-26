@@ -24,6 +24,7 @@ const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (req.url.startsWith('/text')) return res.end(textPage);
   if (req.url === '/composer-cleared') { composerClears++; return res.end(''); }
+  if (req.url === '/send-clicked') { sendClickedAt = Date.now(); return res.end(''); }
   if (req.url.startsWith('/messages/')) {
     const conversationId = req.url.match(/^\/messages\/t\/(\d+)/)?.[1];
     if (conversationId) conversationHits.push({ id: conversationId, at: Date.now() });
@@ -77,6 +78,7 @@ function buildMessengerPage({ fileInput = true, failSecondSend = false, composer
     let clicks = 0;
     ${lexicalSetup}
     function onSend() {
+      fetch('/send-clicked');
       const box = document.querySelector('[contenteditable]');
       clicks++;
       window.__lastSent = box.textContent;
@@ -94,6 +96,7 @@ function buildMessengerPage({ fileInput = true, failSecondSend = false, composer
 let messengerPage = buildMessengerPage();
 let hangConversation = null;
 let composerClears = 0;
+let sendClickedAt = 0;
 const conversationHits = [];
 const crmRequests = [];
 const sentIds = new Set();
@@ -155,7 +158,9 @@ try {
         socket.removeEventListener('message', listener);
         response.error ? fail(Error(response.error.message)) : done(response.result);
       };
-      const timer = setTimeout(() => { socket.removeEventListener('message', listener); fail(Error(`Timeout: ${method}`)); }, 8000);
+      // 20s: a directly-awaited sendMessage with an image can legitimately run past 8s now (text entry + image
+      // attach + the fixed pre-click settle wait + the post-click image settle wait all stack on one real send).
+      const timer = setTimeout(() => { socket.removeEventListener('message', listener); fail(Error(`Timeout: ${method}`)); }, 20000);
       socket.addEventListener('message', listener);
       socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
@@ -752,6 +757,16 @@ try {
   bulk = await bulkScenario({}, { lexical: true });
   expectBulk('a Lexical-based composer (real Messenger) has its text inserted via setEditorState, not execCommand', bulk,
     bulk.marked === '111' && bulk.className.includes('success'));
+
+  // Send always waits a fixed settle time after text/image entry before clicking, whether or not there's an
+  // image — gives Messenger's own UI time to catch up before the click (confirmed necessary on the real site).
+  sendClickedAt = 0;
+  const beforeDelaySend = Date.now();
+  bulk = await bulkScenario({});
+  if (sendClickedAt - beforeDelaySend < 2900) {
+    throw Error('Send was not delayed by the required settle time: ' + (sendClickedAt - beforeDelaySend) + 'ms');
+  }
+  console.log('Bulk send: Send is clicked only after a fixed settle wait following text/image entry');
 } finally {
   socket?.close();
   browser.kill();

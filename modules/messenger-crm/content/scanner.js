@@ -290,6 +290,9 @@
       const attached = await attachImage(image);
       if (!attached.ok) return attached;
     }
+    // Fixed settle time before clicking, whether or not there's an image: gives Messenger's own UI (text entry,
+    // image upload preview) time to catch up before Send is clicked.
+    await wait(3000);
     const send = await poll(findSendButton);
     if (!send) return { ok: false, error: "send-button-not-found" };
     // The waits above are long enough for the tab to have moved to another conversation.
