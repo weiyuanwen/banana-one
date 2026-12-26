@@ -29,7 +29,7 @@ function bulkSingleStatus(message, kind) {
 }
 
 // Scoped to this tab only (not the Scan tab's shared settings.accountName): the operator may confirm a different
-// profile here than the one used for scanning.
+// profile here than the one used for scanning. It is the one name this tab uses: for the list, the send and mark-sent.
 const BULK_ACCOUNT_KEY = "banana.messenger.bulkAccountName";
 async function loadBulkAccountName() {
   const values = await chrome.storage.local.get(BULK_ACCOUNT_KEY);
@@ -37,7 +37,12 @@ async function loadBulkAccountName() {
 }
 bulkAccountNameInput.addEventListener("change", () => {
   chrome.storage.local.set({ [BULK_ACCOUNT_KEY]: bulkAccountNameInput.value.trim() });
+  if (!running) loadBulkContacts(1);
 });
+async function bulkSettings(accountName = bulkAccountNameInput.value.trim()) {
+  const settings = await BananaMessengerSettings.get();
+  return { ...settings, accountName: accountName || settings.accountName };
+}
 
 // Where this tab gets its contacts. Empty = the CRM API from the connection settings, whose token is used either way.
 const BULK_LIST_URL_KEY = "banana.messenger.bulkListUrl";
@@ -56,9 +61,24 @@ bulkLoadButton.addEventListener("click", async () => {
   if (!runWarningShown) bulkStatus(t("crm.loading"));
   const loaded = await loadBulkContacts(1);
   // A run started meanwhile owns the status box, and a double-send warning must stay on screen.
-  if (loaded && !running && !runWarningShown) bulkStatus(t("crm.bulk.listLoaded", { count: bulkTotalUnsent }), "success");
+  if (loaded && !running && !runWarningShown) {
+    if (bulkTotalUnsent) bulkStatus(t("crm.bulk.listLoaded", { count: bulkTotalUnsent }), "success");
+    else await explainEmptyList();
+  }
   bulkLoadButton.disabled = running;
 });
+
+// An empty list has two very different causes: nobody saved under this profile name, or everybody already messaged.
+async function explainEmptyList() {
+  try {
+    const settings = await bulkSettings();
+    const { total } = await BananaCrmApi.listUnsent(settings, { perPage: 1, listUrl: bulkListUrlInput.value.trim(), includeSent: true });
+    if (total) bulkStatus(t("crm.bulk.allSent", { count: total, account: settings.accountName }), "success");
+    else bulkStatus(t("crm.bulk.nobodySaved", { account: settings.accountName }), "error");
+  } catch (error) {
+    bulkStatus(errorMessage(error), "error");
+  }
+}
 
 // Accepts the real facebook.com URL and the test fixture's host:port form; requires a numeric conversation id.
 function extractConversationId(url) {
@@ -92,7 +112,7 @@ function bulkStatus(message, kind) {
 // Settings read straight from storage (not the scan tab's form) since this tab has no settings fields of its own.
 async function loadBulkContacts(page) {
   try {
-    const settings = await BananaMessengerSettings.get();
+    const settings = await bulkSettings();
     if (!BananaMessengerSettings.isComplete(settings)) throw new Error("bulk-not-configured");
     bulkPrevButton.disabled = bulkNextButton.disabled = true;
     const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE, listUrl: bulkListUrlInput.value.trim() });
@@ -186,8 +206,7 @@ function fileToImage(file) {
 // De-duplicates by conversation_id while assembling the batch: the backend can return the same conversation twice
 // across pages (e.g. tied last_message_at values from one sync batch), and a duplicate row must not consume a
 // recipient slot or queue the same real contact for a second message in one run.
-async function fetchBatch(count) {
-  const settings = await BananaMessengerSettings.get();
+async function fetchBatch(settings, count) {
   const seen = new Set();
   const contacts = [];
   for (let page = 1; contacts.length < count; page++) {
@@ -269,8 +288,8 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
   // If it throws while this is set, the catch below knows the halt happened after a real send, not before one.
   let sentButUnmarked = null;
   try {
-    const settings = await BananaMessengerSettings.get();
-    const queue = await fetchBatch(recipientCount);
+    const settings = await bulkSettings(accountName);
+    const queue = await fetchBatch(settings, recipientCount);
     let sent = 0;
     for (const [index, contact] of queue.entries()) {
       if (stopRequested) break;
@@ -411,7 +430,6 @@ bulkSingleSendButton.addEventListener("click", async () => {
 BananaI18n.onChange(() => renderBulkContacts());
 
 renderBulkContacts();
-loadBulkListUrl().then(() => loadBulkContacts(1));
-loadBulkAccountName();
+Promise.all([loadBulkListUrl(), loadBulkAccountName()]).then(() => loadBulkContacts(1));
 
 globalThis.BananaBulkSend = { renderPreview, loadContacts: loadBulkContacts, run, stop };

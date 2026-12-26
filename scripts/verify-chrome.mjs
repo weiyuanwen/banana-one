@@ -170,7 +170,8 @@ const crmServer = createServer((req, res) => {
     }
     if (req.method === 'POST') return res.end(JSON.stringify({ created: JSON.parse(body).contacts.length, updated: 0 }));
     if (listDown) { res.statusCode = 500; return res.end(JSON.stringify({ error: 'down' })); }
-    let saved = crmRequests.filter((item) => item.method === 'POST' && !/\/mark-sent$/.test(item.url)).flatMap((item) => item.body.contacts);
+    let saved = crmRequests.filter((item) => item.method === 'POST' && !/\/mark-sent$/.test(item.url)).flatMap((item) => item.body.contacts.map((contact) => ({ ...contact, account: item.body.facebook_account_name })));
+    saved = saved.filter((contact) => contact.account === new URL(req.url, 'http://x').searchParams.get('facebook_account_name')); // like the backend
     if (req.url.includes('unsent_only=1')) saved = saved.filter((contact) => !sentIds.has(contact.conversation_id));
     res.end(JSON.stringify({ data: saved.map((contact) => ({ ...contact, phone: null, customer_name: null })), current_page: 1, last_page: 1, total: saved.length }));
   });
@@ -763,10 +764,37 @@ try {
 
   }
   if (part(5)) {
+  // This tab's own profile name picks the list and is what mark-sent records, even when the Scan tab holds another name.
+  const setBulkName = (name) => evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = ${JSON.stringify(name)},
+    document.querySelector('#bulk-account-name').dispatchEvent(new Event('change')), true)`);
+  const loadAndRead = async (pattern) => {
+    await evaluate(dashboard, `document.querySelector('#bulk-load-button').click()`);
+    await pollUntil(() => evaluate(dashboard, `document.querySelector('#bulk-status').textContent`), (text) => text.includes(pattern), 20);
+    return evaluate(dashboard, `({ text: document.querySelector('#bulk-status').textContent, rows: document.querySelectorAll('#bulk-contacts-body tr:not(.empty)').length })`);
+  };
+  sentIds.clear();
+  await evaluate(popup, `chrome.storage.local.set({ 'banana.messenger.accountName': 'Scan Name' })`);
+  const own = await loadAndRead('Đã tải');
+  if (!own.rows) throw Error('The list did not use the bulk tab profile name: ' + JSON.stringify(own));
+  bulk = await bulkScenario({});
+  const ownMark = crmRequests.findLast((item) => /\/mark-sent$/.test(item.url));
+  expectBulk('the list and mark-sent use this tab\'s profile name', { ...bulk, ownMark }, bulk.marked === '111' && ownMark.body.facebook_account_name === 'Test Shop');
+  await evaluate(popup, `chrome.storage.local.set({ 'banana.messenger.accountName': 'Test Shop' })`);
+  await setBulkName('Tên Sai');
+  const nobody = await loadAndRead('Tên Sai');
+  if (nobody.rows || !nobody.text.includes('Chưa có khách nào được lưu theo profile “Tên Sai”')) throw Error('Unknown profile not explained: ' + JSON.stringify(nobody));
+  await setBulkName('Test Shop');
+  sentIds.add('111').add('222');
+  const allSent = await loadAndRead('đã được gửi');
+  if (allSent.rows || !allSent.text.includes('đều đã được gửi tin nhắn')) throw Error('All-sent list not explained: ' + JSON.stringify(allSent));
+  console.log('Bulk tab: an empty list says whether the profile has no saved contacts or all were already messaged');
+
   // The list API link: its own URL (query kept), the shared token, used by the list and by a run; mark-sent stays on the CRM API.
   const setListUrl = (url) => evaluate(dashboard, `(document.querySelector('#bulk-list-url').value = ${JSON.stringify(url)},
     document.querySelector('#bulk-list-url').dispatchEvent(new Event('change')), true)`);
-  const lastList = () => crmRequests.findLast((item) => item.method === 'GET');
+  // Only this tab's requests: the Scan tab refreshes its own list (without unsent_only) after a background sync.
+  const isUnsentList = (item) => item.method === 'GET' && item.url.includes('unsent_only=1');
+  const lastList = () => crmRequests.findLast(isUnsentList);
   const isCustom = (item) => item.url.startsWith('/api/custom/people?group=vip&') && item.url.includes('unsent_only=1') && item.authorization === 'Bearer verify-token';
   sentIds.clear();
   await setListUrl(crmApi + '/custom/people?group=vip');
@@ -775,7 +803,7 @@ try {
   bulk = await bulkScenario({});
   const during = crmRequests.slice(requestsBefore);
   expectBulk('the list API link feeds the list and the run, with the shared token', { ...bulk, during }, bulk.marked === '111'
-    && during.filter((item) => item.method === 'GET').every(isCustom) && during.some((item) => item.url === '/api/messenger/contacts/111/mark-sent'));
+    && during.filter(isUnsentList).every(isCustom) && during.some((item) => item.url === '/api/messenger/contacts/111/mark-sent'));
   const stored = await evaluate(popup, `chrome.storage.local.get('banana.messenger.bulkListUrl')`);
   if (stored['banana.messenger.bulkListUrl'] !== crmApi + '/custom/people?group=vip') throw Error('List API link not saved: ' + JSON.stringify(stored));
   const bulkStatusText = () => evaluate(dashboard, `document.querySelector('#bulk-status').textContent`);
@@ -786,7 +814,7 @@ try {
   const disabledWhileLoading = await clickLoad();
   const loadedText = await pollUntil(bulkStatusText, (text) => text.includes('Đã tải'), 20);
   const loaded = await evaluate(dashboard, `({ rows: document.querySelectorAll('#bulk-contacts-body tr:not(.empty)').length, count: document.querySelector('#bulk-contact-count').textContent, disabled: document.querySelector('#bulk-load-button').disabled })`);
-  if (!disabledWhileLoading || loaded.disabled || !loaded.rows || !loadedText.includes('Đã tải ' + loaded.count + ' khách') || !crmRequests.slice(beforeLoad).every(isCustom) || crmRequests.length === beforeLoad) {
+  if (!disabledWhileLoading || loaded.disabled || !loaded.rows || !loadedText.includes('Đã tải ' + loaded.count + ' khách') || !crmRequests.slice(beforeLoad).some(isCustom) || !crmRequests.slice(beforeLoad).filter(isUnsentList).every(isCustom)) {
     throw Error('Load list button failed: ' + JSON.stringify({ disabledWhileLoading, loadedText, loaded }));
   }
   console.log('Bulk tab: the load button fetches the list from the typed link and reports the count');
