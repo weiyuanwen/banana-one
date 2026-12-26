@@ -60,46 +60,94 @@
       </div>
     </section>
     <section class="panel" id="bulk-panel" role="tabpanel" aria-labelledby="bulk-tab" hidden>
+      <details class="bulk-settings" id="bulk-settings">
+        <summary><span><span data-i18n="crm.bulk.sender">Profile gửi:</span> <strong id="bulk-account-shown"></strong></span><span class="bulk-settings-toggle" data-i18n="crm.bulk.settings">⚙ Cài đặt</span></summary>
+        <div class="bulk-settings-fields">
+          <label class="field"><span data-i18n="crm.bulk.accountLabel">Tên profile Facebook cần xác nhận</span><input id="bulk-account-name" data-i18n-placeholder="crm.accountPlaceholder" autocomplete="off"></label>
+          <label class="field"><span data-i18n="crm.bulk.listUrl">Link API lấy danh sách</span><input id="bulk-list-url" data-i18n-placeholder="crm.bulk.listUrlPlaceholder" autocomplete="off"></label>
+        </div>
+        <p class="hint" data-i18n="crm.bulk.listUrlHint"></p>
+      </details>
+      <div class="status" id="bulk-status" role="status" aria-live="polite"></div>
       <div class="bulk-grid">
-        <div class="bulk-list">
-          <p class="hint"><span id="bulk-contact-count">0</span> <span data-i18n="crm.bulk.unsentCount">khách có thể gửi tin nhắn này</span></p>
-          <p class="hint" id="bulk-selected-info" role="status"></p>
+        <section class="bulk-card" aria-labelledby="bulk-step-1">
+          <h2 class="bulk-step" id="bulk-step-1"><span class="step">1</span><span data-i18n="crm.bulk.step1">Chọn người nhận</span></h2>
+          <div class="bulk-filter">
+            <label class="field"><span data-i18n="crm.bulk.period">Tin nhắn cuối</span><select id="bulk-period">
+              <option value="" data-i18n="crm.bulk.periodAll">Tất cả thời gian</option>
+              <option value="0-3" data-i18n="crm.bulk.period0">Trong 4 tuần qua</option>
+              <option value="4-12" data-i18n="crm.bulk.period4">1–3 tháng trước</option>
+              <option value="13-25" data-i18n="crm.bulk.period13">3–6 tháng trước</option>
+              <option value="26-999" data-i18n="crm.bulk.period26">Hơn 6 tháng trước</option>
+            </select></label>
+            <button class="button secondary" id="bulk-load-button" data-i18n="crm.bulk.loadList">Tải danh sách</button>
+          </div>
+          <p class="hint"><strong id="bulk-contact-count">0</strong> <span data-i18n="crm.bulk.unsentCount">khách có thể gửi tin nhắn này</span></p>
           <div class="table-wrap">
             <table>
-              <thead><tr><th><input type="checkbox" id="bulk-select-all" data-i18n-aria-label="crm.bulk.selectAll" aria-label="Chọn cả trang này"></th><th data-i18n="crm.col.contact">Khách Messenger</th><th>Messenger ID</th><th data-i18n="crm.col.lastMessage" data-i18n-title="crm.col.lastMessageHint">Tin nhắn cuối</th></tr></thead>
-              <tbody id="bulk-contacts-body"><tr class="empty"><td colspan="4" data-i18n="crm.loading">Đang tải danh sách từ CRM…</td></tr></tbody>
+              <thead><tr><th><input type="checkbox" id="bulk-select-all" data-i18n-aria-label="crm.bulk.selectAll" aria-label="Chọn cả trang này"></th><th data-i18n="crm.col.contact">Khách Messenger</th><th data-i18n="crm.col.lastMessage" data-i18n-title="crm.col.lastMessageHint">Tin nhắn cuối</th></tr></thead>
+              <tbody id="bulk-contacts-body"><tr class="empty"><td colspan="3" data-i18n="crm.loading">Đang tải danh sách từ CRM…</td></tr></tbody>
             </table>
           </div>
-          <nav class="pager" id="bulk-pager" data-i18n-aria-label="crm.pagination" aria-label="Phân trang" hidden>
-            <button class="button secondary" id="bulk-prev-page" data-i18n="crm.prev">‹ Trang trước</button>
-            <span class="page-info"></span>
-            <button class="button secondary" id="bulk-next-page" data-i18n="crm.next">Trang sau ›</button>
-          </nav>
-        </div>
-        <div class="bulk-preview">
+          <div class="bulk-list-foot">
+            <span><span id="bulk-selected-info" role="status"></span> <button class="link-button" id="bulk-clear-selection" data-i18n="crm.bulk.clearSelection" hidden>Bỏ chọn</button></span>
+            <nav class="pager" id="bulk-pager" data-i18n-aria-label="crm.pagination" aria-label="Phân trang" hidden>
+              <button class="button secondary" id="bulk-prev-page" data-i18n="crm.prev">‹ Trang trước</button>
+              <span class="page-info"></span>
+              <button class="button secondary" id="bulk-next-page" data-i18n="crm.next">Trang sau ›</button>
+            </nav>
+          </div>
+        </section>
+        <section class="bulk-card" aria-labelledby="bulk-step-2">
+          <h2 class="bulk-step" id="bulk-step-2"><span class="step">2</span><span data-i18n="crm.bulk.step2">Soạn tin nhắn</span></h2>
+          <label class="field"><span data-i18n="crm.bulk.messageLabel">Nội dung tin nhắn</span><textarea id="bulk-message-text" rows="7" data-i18n-placeholder="crm.bulk.messagePlaceholder"></textarea></label>
+          <div class="bulk-image-row">
+            <label class="button secondary bulk-file"><span data-i18n="crm.bulk.pickImage">Chọn ảnh</span><input type="file" id="bulk-message-image" accept="image/*"></label>
+            <span class="bulk-file-name" id="bulk-image-name"></span>
+            <button class="link-button" id="bulk-remove-image" data-i18n="crm.bulk.removeImage" hidden>Bỏ ảnh</button>
+          </div>
           <h3 data-i18n="crm.bulk.previewHeading">Xem trước</h3>
-          <p id="bulk-preview-text"></p>
-          <img id="bulk-preview-image" hidden alt="">
-        </div>
-        <div class="bulk-config">
-          <label class="field"><span data-i18n="crm.bulk.listUrl">Link API lấy danh sách</span><input id="bulk-list-url" data-i18n-placeholder="crm.bulk.listUrlPlaceholder" autocomplete="off"></label>
-          <p class="hint" data-i18n="crm.bulk.listUrlHint"></p>
-          <button class="button secondary" id="bulk-load-button" data-i18n="crm.bulk.loadList">Tải danh sách</button>
-          <label class="field"><span data-i18n="crm.bulk.accountLabel">Tên profile Facebook cần xác nhận</span><input id="bulk-account-name" data-i18n-placeholder="crm.accountPlaceholder" autocomplete="off"></label>
-          <label class="field"><span data-i18n="crm.bulk.messageLabel">Nội dung tin nhắn</span><textarea id="bulk-message-text" rows="6" data-i18n-placeholder="crm.bulk.messagePlaceholder"></textarea></label>
-          <label class="field"><span data-i18n="crm.bulk.imageLabel">Ảnh đính kèm (tuỳ chọn)</span><input type="file" id="bulk-message-image" accept="image/*"></label>
-          <label class="field"><span data-i18n="crm.bulk.recipients">Số người nhận</span><input type="number" id="bulk-recipient-count" min="1" value="1"></label>
-          <label class="field"><span data-i18n="crm.bulk.perContact">Số tin nhắn mỗi khách</span><input type="number" id="bulk-messages-per-contact" min="1" value="1"></label>
-          <label class="field"><span data-i18n="crm.bulk.delay">Khoảng nghỉ giữa các tin (giây)</span><input type="number" id="bulk-delay-seconds" min="10" value="10"></label>
-          <button class="button primary" id="bulk-send-button"><span class="spark">✳</span> <span data-i18n="crm.bulk.send">Gửi hàng loạt</span></button>
-          <button class="button secondary" id="bulk-stop-button" data-i18n="crm.bulk.stop" hidden>■ Dừng gửi</button>
-          <div class="status" id="bulk-status" role="status" aria-live="polite"></div>
-          <div class="section-heading"><div><h2 data-i18n="crm.bulk.singleHeading">Gửi tới 1 link</h2></div></div>
-          <label class="field"><span data-i18n="crm.bulk.singleLinkLabel">Link Messenger</span><input id="bulk-single-link" data-i18n-placeholder="crm.bulk.singleLinkPlaceholder" autocomplete="off"></label>
-          <button class="button secondary" id="bulk-single-send-button" data-i18n="crm.bulk.singleSend">Gửi tới link này</button>
-          <div class="status" id="bulk-single-status" role="status" aria-live="polite"></div>
-        </div>
+          <div class="bulk-preview">
+            <p class="bulk-preview-empty" id="bulk-preview-empty" data-i18n="crm.bulk.previewEmpty">Tin nhắn sẽ hiện ở đây.</p>
+            <p class="bulk-bubble" id="bulk-preview-text" hidden></p>
+            <img id="bulk-preview-image" hidden alt="">
+          </div>
+        </section>
+        <section class="bulk-card bulk-send" aria-labelledby="bulk-step-3">
+          <h2 class="bulk-step" id="bulk-step-3"><span class="step">3</span><span data-i18n="crm.bulk.step3">Gửi</span></h2>
+          <div id="bulk-form">
+            <label class="field" id="bulk-recipient-field"><span data-i18n="crm.bulk.recipients">Gửi cho bao nhiêu khách đầu danh sách</span><input type="number" id="bulk-recipient-count" min="1" value="1"></label>
+            <p class="bulk-target" id="bulk-target" hidden></p>
+            <label class="field"><span data-i18n="crm.bulk.delay">Nghỉ giữa mỗi khách (giây)</span><input type="number" id="bulk-delay-seconds" min="10" value="10"></label>
+            <p class="hint" id="bulk-delay-hint"></p>
+            <label class="field"><span data-i18n="crm.bulk.perContact">Số tin nhắn mỗi khách</span><input type="number" id="bulk-messages-per-contact" min="1" value="1"></label>
+            <button class="button primary" id="bulk-send-button"></button>
+            <details class="bulk-single">
+              <summary data-i18n="crm.bulk.singleHeading">Gửi thử tới 1 link</summary>
+              <p class="hint" data-i18n="crm.bulk.singleHint"></p>
+              <label class="field"><span data-i18n="crm.bulk.singleLinkLabel">Link Messenger</span><input id="bulk-single-link" data-i18n-placeholder="crm.bulk.singleLinkPlaceholder" autocomplete="off"></label>
+              <button class="button secondary" id="bulk-single-send-button" data-i18n="crm.bulk.singleSend">Gửi tới link này</button>
+              <div class="status" id="bulk-single-status" role="status" aria-live="polite"></div>
+            </details>
+          </div>
+          <div id="bulk-progress" hidden>
+            <p class="bulk-target" id="bulk-progress-count"></p>
+            <progress id="bulk-progress-bar" value="0" max="1" aria-labelledby="bulk-progress-count"></progress>
+            <p id="bulk-progress-result"></p>
+            <p class="hint" id="bulk-next"></p>
+            <button class="button secondary" id="bulk-stop-button" data-i18n="crm.bulk.stop" hidden>■ Dừng gửi</button>
+            <p class="hint" data-i18n="crm.bulk.keepOpen"></p>
+          </div>
+        </section>
       </div>
+      <dialog id="bulk-confirm" aria-labelledby="bulk-confirm-title">
+        <h2 id="bulk-confirm-title"></h2>
+        <dl id="bulk-confirm-list"></dl>
+        <form method="dialog">
+          <button class="button secondary" data-i18n="crm.bulk.cancel">Xem lại</button>
+          <button class="button primary" id="bulk-confirm-button" value="send" data-i18n="crm.bulk.confirm">Gửi ngay</button>
+        </form>
+      </dialog>
     </section>
     <footer>Banana One <span>•</span> <span data-i18n="crm.footer"></span></footer>
   </main>

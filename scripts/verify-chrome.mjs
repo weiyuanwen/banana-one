@@ -483,7 +483,7 @@ try {
     document.querySelector('#bulk-tab').click();
     return { bulkHidden: document.querySelector('#bulk-panel').hidden, scanHidden: document.querySelector('#scan-panel').hidden };
   })()`);
-  const bulkList = await pollUntil(() => evaluate(dashboard, `({ ids: [...new Set([...document.querySelectorAll('#bulk-contacts-body tr:not(.empty) td:nth-child(3)')].map((cell) => cell.textContent))].join(), pagerHidden: document.querySelector('#bulk-pager').hidden })`),
+  const bulkList = await pollUntil(() => evaluate(dashboard, `({ ids: [...new Set([...document.querySelectorAll('#bulk-contacts-body input[type=checkbox]')].map((box) => box.value))].join(), pagerHidden: document.querySelector('#bulk-pager').hidden })`),
     (list) => list.ids === '111', 20);
   if (bulkTab.bulkHidden || !bulkTab.scanHidden || bulkList.ids !== '111' || !bulkList.pagerHidden) {
     throw Error('Bulk tab list failed: ' + JSON.stringify({ bulkTab, bulkList }));
@@ -729,8 +729,12 @@ try {
   // The message text recorded on the backend by the latest mark-sent call.
   const savedMessage = () => crmRequests.findLast((item) => /\/mark-sent$/.test(item.url)).body.message;
   // The message image is still attached from the preview test above.
+  // Goes through the confirmation dialog, which must be open before anything is sent.
   const clickSend = (text, count) => `(document.querySelector('#bulk-message-text').value = ${JSON.stringify(text)},
-    document.querySelector('#bulk-recipient-count').value = '${count}', document.querySelector('#bulk-send-button').click())`;
+    document.querySelector('#bulk-recipient-count').value = '${count}', document.querySelector('#bulk-send-button').click(), (async () => {
+      while (!document.querySelector('#bulk-confirm').open) await new Promise((done) => setTimeout(done, 20));
+      document.querySelector('#bulk-confirm-button').click();
+    })())`;
 
   let bulk;
   if (part(2)) {
@@ -755,6 +759,67 @@ try {
     || picked.both.ids !== '111,222' || !picked.both.all || picked.cleared.ids || picked.all.ids !== '111,222' || picked.last.ids !== '222') {
     throw Error('Contact checkboxes failed: ' + JSON.stringify(picked));
   }
+  // The button names the count; the dialog shows who gets what, and closing it sends nothing.
+  const hitsBeforeCancel = conversationHits.length;
+  const dialog = await evaluate(dashboard, `(async () => {
+    const at = (id) => document.querySelector('#bulk-' + id);
+    at('message-text').value = 'Chào';
+    const button = at('send-button').textContent;
+    at('send-button').click();
+    while (!at('confirm').open) await new Promise((done) => setTimeout(done, 20));
+    const text = at('confirm').innerText;
+    at('confirm').querySelector('button').click();
+    await new Promise((done) => setTimeout(done, 300));
+    return { button, text, open: at('confirm').open, countHidden: at('recipient-field').hidden, running: !at('progress').hidden };
+  })()`);
+  if (dialog.button !== 'Gửi 1 khách' || !['cho 1 khách', '1 khách đã chọn', 'Test Shop', 'Chào'].every((part) => dialog.text.includes(part))
+    || dialog.open || dialog.running || !dialog.countHidden || conversationHits.length !== hitsBeforeCancel) {
+    throw Error('Send confirmation failed: ' + JSON.stringify(dialog));
+  }
+  console.log('Bulk tab: the send button names the count, and cancelling the confirmation sends nothing');
+  // While a run waits between contacts the card shows progress and a countdown; Stop ends the wait at once.
+  await evaluate(dashboard, `(globalThis.__waiting = null, BananaBulkSend.run({ text: 'Đếm ngược', image: null, accountName: 'Test Shop', recipientCount: 2, messagesPerContact: 1, delaySeconds: 60 }).then(() => { globalThis.__waiting = 'done'; }), true)`);
+  const readProgress = () => evaluate(dashboard, `({ next: document.querySelector('#bulk-next').textContent, count: document.querySelector('#bulk-progress-count').textContent,
+    result: document.querySelector('#bulk-progress-result').textContent, formHidden: document.querySelector('#bulk-form').hidden, bar: document.querySelector('#bulk-progress-bar').value })`);
+  const waiting = await pollUntil(readProgress, (state) => state.next !== '', 150);
+  await evaluate(dashboard, 'BananaBulkSend.stop()');
+  const stoppedQuickly = await pollUntil(() => evaluate(dashboard, 'globalThis.__waiting'), (value) => value === 'done', 25);
+  const formBack = await evaluate(dashboard, `!document.querySelector('#bulk-form').hidden && document.querySelector('#bulk-progress').hidden`);
+  if (!/tiếp theo sau \d+ giây/.test(waiting.next) || !waiting.count.includes('1/2') || !waiting.result.includes('1 đã gửi') || !waiting.formHidden || waiting.bar !== 1 || stoppedQuickly !== 'done' || !formBack) {
+    throw Error('Run progress failed: ' + JSON.stringify({ waiting, stoppedQuickly, formBack }));
+  }
+  console.log('Bulk send: progress and a countdown show while waiting, and Stop ends the wait at once');
+  // The period filter applies to the list and to the contacts a run picks.
+  const setPeriod = (value) => evaluate(dashboard, `(document.querySelector('#bulk-period').value = '${value}', document.querySelector('#bulk-period').dispatchEvent(new Event('change')), true)`);
+  sentIds.clear();
+  const beforePeriod = crmRequests.length;
+  await setPeriod('4-12');
+  await bulkScenario({});
+  const periodLists = crmRequests.slice(beforePeriod).filter((item) => item.method === 'GET' && item.url.includes('unsent_only=1'));
+  await setPeriod('');
+  if (periodLists.length < 3 || !periodLists.every((item) => item.url.includes('last_message_weeks=4-12'))) throw Error('Period filter failed: ' + JSON.stringify(periodLists));
+  console.log('Bulk tab: the last-message period filters the list and the run');
+  // Sending right after an edit: the dialog must count from a fresh list, not from the one still on screen.
+  sentIds.clear();
+  const freshTitle = await evaluate(dashboard, `(async () => {
+    const at = (id) => document.querySelector('#bulk-' + id);
+    BananaBulkSend.selectedContacts().length && at('clear-selection').click();
+    bulkTotalUnsent = 1;
+    at('message-text').value = 'Vừa sửa';
+    at('recipient-count').value = '2';
+    at('send-button').click();
+    while (!at('confirm').open) await new Promise((done) => setTimeout(done, 20));
+    const title = at('confirm-title').textContent;
+    at('confirm').querySelector('button').click();
+    return title;
+  })()`);
+  if (!freshTitle.includes('2 khách')) throw Error('Confirmation used a stale count: ' + freshTitle);
+  console.log('Bulk tab: the confirmation counts contacts from a fresh list');
+  // Back to one ticked contact for the send below.
+  sentIds.clear();
+  await evaluate(dashboard, `document.querySelector('#bulk-load-button').click()`);
+  await pollUntil(() => evaluate(dashboard, `!!document.querySelector('${row(222)}') && !document.querySelector('#bulk-load-button').disabled`), Boolean, 20);
+  await evaluate(dashboard, tick(row(222)));
   const syncs = () => crmRequests.filter((item) => /\/contacts\/sync$/.test(item.url)).length;
   const syncsBefore = syncs();
   bulk = await bulkScenario(clickSend('Chào', 1));

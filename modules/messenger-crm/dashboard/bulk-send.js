@@ -21,6 +21,10 @@ const bulkSingleLinkInput = document.querySelector("#bulk-single-link");
 const bulkSingleSendButton = document.querySelector("#bulk-single-send-button");
 const bulkSingleStatusBox = document.querySelector("#bulk-single-status");
 
+const $bulk = (id) => document.querySelector("#bulk-" + id);
+const bulkPeriod = $bulk("period");
+const bulkConfirm = $bulk("confirm");
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function bulkSingleStatus(message, kind) {
@@ -34,9 +38,19 @@ const BULK_ACCOUNT_KEY = "banana.messenger.bulkAccountName";
 async function loadBulkAccountName() {
   const values = await chrome.storage.local.get(BULK_ACCOUNT_KEY);
   bulkAccountNameInput.value = values[BULK_ACCOUNT_KEY] || "";
+  renderAccount();
+  if (!bulkAccountNameInput.value) $bulk("settings").open = true;
+}
+function renderAccount() {
+  $bulk("account-shown").textContent = bulkAccountNameInput.value.trim() || t("crm.bulk.noAccount");
+}
+function askAccount() {
+  $bulk("settings").open = true;
+  bulkAccountNameInput.focus();
 }
 bulkAccountNameInput.addEventListener("change", () => {
   chrome.storage.local.set({ [BULK_ACCOUNT_KEY]: bulkAccountNameInput.value.trim() });
+  renderAccount();
   clearSelection(); // the ticked conversations belong to the previous profile
   if (!running) loadBulkContacts(1);
 });
@@ -57,6 +71,13 @@ bulkListUrlInput.addEventListener("change", () => {
   clearSelection();
   if (!running) loadBulkContacts(1);
 });
+
+bulkPeriod.addEventListener("change", () => {
+  clearSelection();
+  if (!running) loadBulkContacts(1);
+});
+// What every list request of this tab has in common, so that a run draws from exactly the list on screen.
+const listOptions = () => ({ listUrl: bulkListUrlInput.value.trim(), weeks: bulkPeriod.value });
 
 // Identifies a message by its text and image. The CRM keeps the key of each contact's last message, so a contact is
 // never sent the same message twice in a row. Undefined while nothing is composed: only never-messaged contacts are listed.
@@ -88,8 +109,9 @@ bulkLoadButton.addEventListener("click", async () => {
 async function explainEmptyList() {
   try {
     const settings = await bulkSettings();
-    const { total } = await BananaCrmApi.listUnsent(settings, { perPage: 1, listUrl: bulkListUrlInput.value.trim(), includeSent: true });
-    if (total) bulkStatus(t("crm.bulk.allSent", { count: total, account: settings.accountName }), "success");
+    const { total } = await BananaCrmApi.listUnsent(settings, { perPage: 1, ...listOptions(), includeSent: true });
+    if (!total && bulkPeriod.value) bulkStatus(t("crm.bulk.nobodyInPeriod"), "error");
+    else if (total) bulkStatus(t("crm.bulk.allSent", { count: total, account: settings.accountName }), "success");
     else bulkStatus(t("crm.bulk.nobodySaved", { account: settings.accountName }), "error");
   } catch (error) {
     bulkStatus(errorMessage(error), "error");
@@ -138,7 +160,23 @@ function renderSelection() {
   bulkSelectAll.disabled = running || !boxes.length;
   bulkRecipientCount.disabled = bulkSelected.size > 0; // the ticked contacts decide who is sent to
   bulkSelectedInfo.textContent = bulkSelected.size ? t("crm.bulk.selected", { count: bulkSelected.size }) : "";
+  $bulk("clear-selection").hidden = running || !bulkSelected.size;
+  renderTarget();
 }
+// The send card always says how many contacts the button will message.
+const wantedCount = () => Math.max(1, Math.floor(Number(bulkRecipientCount.value)) || 1);
+const targetCount = () => bulkSelected.size || Math.min(wantedCount(), bulkTotalUnsent);
+// 10s is the stated floor (also the min="10" hint): a typed value isn't otherwise enforced before it reaches run().
+const delaySecondsValue = () => Math.max(10, Number(bulkDelaySeconds.value) || 10);
+function renderTarget() {
+  $bulk("recipient-field").hidden = bulkSelected.size > 0;
+  $bulk("target").hidden = !bulkSelected.size;
+  $bulk("target").textContent = t("crm.bulk.targetSelected", { count: bulkSelected.size });
+  bulkSendButton.textContent = targetCount() ? t("crm.bulk.sendCount", { count: targetCount() }) : t("crm.bulk.send");
+  $bulk("delay-hint").textContent = t("crm.bulk.delayHint", { min: delaySecondsValue(), max: delaySecondsValue() * 2 });
+}
+for (const input of [bulkRecipientCount, bulkDelaySeconds]) input.addEventListener("input", renderTarget);
+$bulk("clear-selection").addEventListener("click", () => clearSelection());
 function clearSelection() {
   bulkSelected.clear();
   renderSelection();
@@ -181,7 +219,7 @@ async function loadBulkContacts(page) {
     const settings = await bulkSettings();
     if (!BananaMessengerSettings.isComplete(settings)) throw new Error("bulk-not-configured");
     bulkPrevButton.disabled = bulkNextButton.disabled = true;
-    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE, listUrl: bulkListUrlInput.value.trim(), messageKey: await composedMessageKey() });
+    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE, ...listOptions(), messageKey: await composedMessageKey() });
     bulkContacts = result.data;
     bulkCurrentPage = result.current_page;
     bulkLastPage = Math.max(1, result.last_page);
@@ -209,7 +247,7 @@ function renderBulkContacts() {
     const row = document.createElement("tr");
     row.className = "empty";
     const cell = document.createElement("td");
-    cell.colSpan = 4;
+    cell.colSpan = 3;
     cell.textContent = t("crm.bulk.empty");
     row.append(cell);
     bulkContactsBody.append(row);
@@ -227,23 +265,25 @@ function renderBulkContacts() {
     const name = document.createElement("td");
     name.className = "contact-name";
     name.textContent = contact.contact_name;
-    const id = document.createElement("td");
-    id.className = "id-cell";
-    id.textContent = contact.conversation_id;
+    name.title = "Messenger ID: " + contact.conversation_id;
     const lastMessage = document.createElement("td");
     lastMessage.className = "id-cell";
     lastMessage.textContent = contact.last_message_at
       ? new Date(contact.last_message_at).toLocaleDateString(BananaI18n.get() === "en" ? "en-GB" : "vi-VN")
       : "—";
-    row.append(pick, name, id, lastMessage);
+    row.append(pick, name, lastMessage);
     bulkContactsBody.append(row);
   }
   renderSelection();
 }
 
 function renderPreview() {
-  bulkPreviewText.textContent = bulkMessageText.value;
   const file = bulkMessageImage.files[0];
+  bulkPreviewText.textContent = bulkMessageText.value;
+  bulkPreviewText.hidden = !bulkMessageText.value.trim();
+  $bulk("preview-empty").hidden = !!file || !bulkPreviewText.hidden;
+  $bulk("image-name").textContent = file ? file.name : "";
+  $bulk("remove-image").hidden = !file;
   if (!file) {
     bulkPreviewImage.hidden = true;
     bulkPreviewImage.src = "";
@@ -286,7 +326,7 @@ async function fetchBatch(settings, count, key) {
   const seen = new Set();
   const contacts = [];
   for (let page = 1; contacts.length < count; page++) {
-    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: 100, listUrl: bulkListUrlInput.value.trim(), messageKey: key });
+    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: 100, ...listOptions(), messageKey: key });
     for (const contact of result.data) {
       if (seen.has(contact.conversation_id)) continue;
       seen.add(contact.conversation_id);
@@ -340,6 +380,28 @@ async function markSentWithRetry(settings, conversationId, message, key) {
   }
 }
 
+// The send card shows this panel instead of its form while a run is on.
+function renderProgress({ done, total, sent, failed }) {
+  $bulk("progress-count").textContent = t("crm.bulk.progress", { done, total });
+  $bulk("progress-bar").max = total || 1;
+  $bulk("progress-bar").value = done;
+  $bulk("progress-result").textContent = t("crm.bulk.progressResult", { sent, failed });
+}
+function showProgress(visible) {
+  $bulk("progress").hidden = !visible;
+  $bulk("form").hidden = visible;
+  $bulk("next").textContent = "";
+}
+// Counts down to the next contact; Stop ends it at once.
+async function pauseBeforeNext(ms) {
+  const until = Date.now() + ms;
+  for (let left = ms; left > 0 && !stopRequested; left = until - Date.now()) {
+    $bulk("next").textContent = t("crm.bulk.next", { seconds: Math.ceil(left / 1000) });
+    await wait(Math.min(left, 1000));
+  }
+  $bulk("next").textContent = "";
+}
+
 // contacts: the ticked ones; without any, the first recipientCount contacts whose last message was not this one.
 async function run({ text, image, contacts = [], recipientCount, messagesPerContact, delaySeconds, accountName }) {
   if (running) return;
@@ -350,6 +412,8 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
   renderSelection();
   bulkStopButton.hidden = false;
   bulkStopButton.disabled = false;
+  renderProgress({ done: 0, total: 0, sent: 0, failed: 0 });
+  showProgress(true);
   const failures = [];
   const progress = (message) => { if (!stopRequested) bulkStatus(message); };
   const fail = (key, vars) => {
@@ -375,6 +439,7 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
     for (const [index, contact] of queue.entries()) {
       if (stopRequested) break;
       const name = contact.contact_name;
+      renderProgress({ done: index, total: queue.length, sent, failed: failures.length });
       progress(t("crm.bulk.sending", { name, sent, total: queue.length }));
       let tab = null;
       try {
@@ -413,7 +478,8 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
       }
       // Skipped contacts wait too: opening tabs back-to-back is what the delay exists to prevent.
       if (stopRequested || index === queue.length - 1) break;
-      await wait((delaySeconds + Math.random() * delaySeconds) * 1000);
+      renderProgress({ done: index + 1, total: queue.length, sent, failed: failures.length });
+      await pauseBeforeNext((delaySeconds + Math.random() * delaySeconds) * 1000);
     }
     if (stopRequested) report(t("crm.bulk.stopped", { sent, total: queue.length }));
     else report(t("crm.bulk.done", { sent, total: queue.length }), "success");
@@ -429,6 +495,7 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
     bulkSendButton.disabled = bulkLoadButton.disabled = false;
     renderSelection();
     bulkStopButton.hidden = true;
+    showProgress(false);
     // Resyncs the list/pager/counts with the server (removeContactRow only tracks what this run itself sent;
     // this also re-grounds bulkTotalUnsent if something else changed it server-side meanwhile).
     await loadBulkContacts(1);
@@ -454,30 +521,73 @@ window.addEventListener("beforeunload", (event) => {
 });
 bulkMessageText.addEventListener("input", renderPreview);
 bulkMessageImage.addEventListener("change", renderPreview);
+$bulk("remove-image").addEventListener("click", () => {
+  bulkMessageImage.value = "";
+  bulkMessageImage.dispatchEvent(new Event("change"));
+});
 // Who may be sent to depends on the message, so the list follows it.
 for (const input of [bulkMessageText, bulkMessageImage]) input.addEventListener("change", () => { if (!running) loadBulkContacts(1); });
 bulkPrevButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage - 1));
 bulkNextButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage + 1));
 bulkSendButton.addEventListener("click", async () => {
   const accountName = bulkAccountNameInput.value.trim();
-  if (!accountName) { bulkStatus(t("crm.needAccount"), "error"); bulkAccountNameInput.focus(); return; }
+  if (!accountName) { bulkStatus(t("crm.needAccount"), "error"); askAccount(); return; }
   const text = bulkMessageText.value.trim();
   const file = bulkMessageImage.files[0];
   if (!text && !file) { bulkStatus(t("crm.sendEmpty"), "error"); bulkMessageText.focus(); return; }
   let image = null;
   try { if (file) image = await fileToImage(file); }
   catch { bulkStatus(t("crm.bulk.imageError"), "error"); return; }
-  run({
+  const contacts = selectedContacts();
+  if (!contacts.length) {
+    // Who can get the message depends on what was just typed: count from a fresh list, never the one on screen.
+    runWarningShown = false;
+    bulkSendButton.disabled = true;
+    const loaded = await loadBulkContacts(1);
+    bulkSendButton.disabled = running;
+    if (!loaded || running) return;
+  }
+  askConfirm({
     text,
     image,
     accountName,
-    contacts: selectedContacts(),
-    recipientCount: Math.max(1, Math.floor(Number(bulkRecipientCount.value)) || 1),
-    messagesPerContact: Math.max(1, Number(bulkMessagesPerContact.value) || 1),
-    // 10s is the stated floor (also the #bulk-delay-seconds min="10" HTML hint): clamp here too, since a typed
-    // value isn't otherwise enforced before it reaches run().
-    delaySeconds: Math.max(10, Number(bulkDelaySeconds.value) || 10)
+    contacts,
+    recipientCount: wantedCount(),
+    messagesPerContact: Math.max(1, Math.floor(Number(bulkMessagesPerContact.value)) || 1),
+    delaySeconds: delaySecondsValue()
   });
+});
+
+// Nothing is sent until the operator has seen who gets what. The confirmed options are the ones that run.
+let confirmedRun = null;
+function askConfirm(options) {
+  const { text, image, contacts, accountName, messagesPerContact, delaySeconds } = options;
+  const count = contacts.length || Math.min(options.recipientCount, bulkTotalUnsent);
+  if (!count) { bulkStatus(t("crm.bulk.empty"), "error"); return; }
+  // Rough: page load plus the scanner's fixed waits for each message, and the average pause (1.5 x the delay).
+  const seconds = count * (5 + messagesPerContact * (image ? 12 : 5)) + (count - 1) * delaySeconds * 1.5;
+  const rows = [
+    ["crm.bulk.confirmTo", contacts.length ? t("crm.bulk.targetSelected", { count }) : t("crm.bulk.targetFirst", { count })],
+    ["crm.bulk.confirmFrom", accountName],
+    ["crm.bulk.messageLabel", [text, image && t("crm.bulk.withImage")].filter(Boolean).join("\n")],
+    ["crm.bulk.perContact", String(messagesPerContact)],
+    ["crm.bulk.confirmTime", t("crm.bulk.minutes", { count: Math.max(1, Math.round(seconds / 60)) })]
+  ];
+  $bulk("confirm-title").textContent = t("crm.bulk.confirmTitle", { count });
+  $bulk("confirm-list").replaceChildren(...rows.flatMap(([key, value]) => {
+    const term = document.createElement("dt");
+    term.textContent = t(key);
+    const detail = document.createElement("dd");
+    detail.textContent = value;
+    return [term, detail];
+  }));
+  confirmedRun = { ...options, recipientCount: count }; // never more than the number shown
+  bulkConfirm.returnValue = "";
+  bulkConfirm.showModal();
+}
+bulkConfirm.addEventListener("close", () => {
+  if (bulkConfirm.returnValue === "send" && confirmedRun) run(confirmedRun);
+  confirmedRun = null;
 });
 bulkStopButton.addEventListener("click", () => stop());
 
@@ -485,7 +595,7 @@ bulkStopButton.addEventListener("click", () => stop());
 // never calls markSent, never touches bulkContacts/bulkTotalUnsent.
 bulkSingleSendButton.addEventListener("click", async () => {
   const accountName = bulkAccountNameInput.value.trim();
-  if (!accountName) { bulkSingleStatus(t("crm.needAccount"), "error"); bulkAccountNameInput.focus(); return; }
+  if (!accountName) { bulkSingleStatus(t("crm.needAccount"), "error"); askAccount(); return; }
   const conversationId = extractConversationId(bulkSingleLinkInput.value);
   if (!conversationId) { bulkSingleStatus(t("crm.bulk.singleInvalidLink"), "error"); bulkSingleLinkInput.focus(); return; }
   const text = bulkMessageText.value.trim();
@@ -494,7 +604,7 @@ bulkSingleSendButton.addEventListener("click", async () => {
   let image = null;
   try { if (file) image = await fileToImage(file); }
   catch { bulkSingleStatus(t("crm.bulk.imageError"), "error"); return; }
-  bulkSingleSendButton.disabled = true;
+  bulkSingleSendButton.disabled = bulkSendButton.disabled = true; // two sends at once would fight over the active tab
   bulkSingleStatus(t("crm.bulk.singleSending"));
   let tab = null;
   try {
@@ -508,11 +618,11 @@ bulkSingleSendButton.addEventListener("click", async () => {
     bulkSingleStatus(t("crm.bulk.singleFailed", { error: errorMessage(error) }), "error");
   } finally {
     if (tab) await closeSendTab(tab);
-    bulkSingleSendButton.disabled = false;
+    bulkSingleSendButton.disabled = bulkSendButton.disabled = false;
   }
 });
 
-BananaI18n.onChange(() => renderBulkContacts());
+BananaI18n.onChange(() => { renderAccount(); renderBulkContacts(); });
 
 renderBulkContacts();
 Promise.all([loadBulkListUrl(), loadBulkAccountName()]).then(() => loadBulkContacts(1));
