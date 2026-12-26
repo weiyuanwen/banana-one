@@ -235,7 +235,36 @@
 
   function findComposer() {
     const editors = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible);
-    return editors.find((element) => /nhắn tin|message|reply/i.test(element.getAttribute("aria-label") || "")) || editors.at(-1);
+    // Real Messenger's composer aria-label is "Viết cho <tên>" / "Write to <name>", not "nhắn tin"/"message".
+    return editors.find((element) => /nhắn tin|message|reply|viết cho|write to/i.test(element.getAttribute("aria-label") || "")) || editors.at(-1);
+  }
+
+  // Messenger's composer is a Lexical editor (data-lexical-editor="true"): it reconciles its own DOM from an
+  // internal EditorState and silently discards any text inserted via execCommand or a synthetic input/paste event,
+  // since those never reach Lexical's own (trusted-event-only) update pipeline — confirmed against the live site:
+  // execCommand, synthetic beforeinput (with and without a native Selection set first), and synthetic paste all
+  // left the composer empty. __lexicalEditor is the live LexicalEditor instance Lexical itself attaches to the
+  // root DOM node; rebuilding its EditorState with a plain text node and calling setEditorState is the one method
+  // that worked. Falls back to the old execCommand path for a plain (non-Lexical) contenteditable — covers the
+  // test fixture, and any future composer that isn't Lexical.
+  function insertComposerText(composer, text) {
+    const editor = composer.__lexicalEditor;
+    if (editor && typeof editor.getEditorState === "function") {
+      try {
+        const state = editor.getEditorState().toJSON();
+        const paragraph = state.root.children[0];
+        if (paragraph) {
+          paragraph.children = text
+            ? [{ detail: 0, format: 0, mode: "normal", style: "", text, type: "text", version: 1 }]
+            : [];
+          editor.setEditorState(editor.parseEditorState(JSON.stringify(state)));
+          return;
+        }
+      } catch { /* fall through to the execCommand path below */ }
+    }
+    composer.textContent = "";
+    if (text) document.execCommand("insertText", false, text);
+    composer.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
   }
 
   function findSendButton() {
@@ -254,9 +283,7 @@
     if (accountName !== undefined && !accountMatches(accountName)) return { ok: false, error: "account-mismatch" };
     if (!composer) return { ok: false, error: "composer-not-found" };
     composer.focus();
-    composer.textContent = "";
-    if (text) document.execCommand("insertText", false, text);
-    composer.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    insertComposerText(composer, text);
     if (composer.innerText.trim() !== text) return { ok: false, error: "message-entry-failed" };
     await wait(120);
     if (image) {

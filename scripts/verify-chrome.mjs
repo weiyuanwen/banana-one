@@ -56,16 +56,31 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 //   clearDelayMs            how long after Send the composer empties (null: never); it then requests /composer-cleared
 //   leaveOnClick: n         the tab navigates away on the n-th Send click, before the content script can answer
 //   account                 the signed-in profile name
-function buildMessengerPage({ fileInput = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop' } = {}) {
-  const composer = `<div contenteditable="true" role="textbox" aria-label="Nhắn tin"></div><button aria-label="Gửi" onclick="onSend()">Gửi</button>`
+//   lexical: true           the composer mimics real Messenger's Lexical editor (__lexicalEditor on the DOM node,
+//                            text only settable via getEditorState/parseEditorState/setEditorState — proven live
+//                            against real Messenger, where execCommand/synthetic input/paste are all silently
+//                            discarded). Default (false) is the plain contenteditable every other scenario uses.
+function buildMessengerPage({ fileInput = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop', lexical = false } = {}) {
+  const composer = `<div contenteditable="true" role="textbox" aria-label="${lexical ? 'Viết cho Khách' : 'Nhắn tin'}" id="composer"></div><button aria-label="Gửi" onclick="onSend()">Gửi</button>`
     + (fileInput ? `<input type="file" accept="image/*" style="display:none" onchange="window.__attachCount = (window.__attachCount||0)+1, document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">` : '');
+  const lexicalSetup = lexical ? `
+    (() => {
+      const box = document.querySelector('#composer');
+      let state = { root: { children: [{ children: [] }] } };
+      box.__lexicalEditor = {
+        getEditorState: () => ({ toJSON: () => JSON.parse(JSON.stringify(state)) }),
+        parseEditorState: (json) => JSON.parse(json),
+        setEditorState: (newState) => { state = newState; box.textContent = (state.root.children[0]?.children || []).map((c) => c.text || '').join(''); }
+      };
+    })();` : '';
   const script = `<script>
     let clicks = 0;
+    ${lexicalSetup}
     function onSend() {
       const box = document.querySelector('[contenteditable]');
       clicks++;
       window.__lastSent = box.textContent;
-      const clear = () => { box.textContent = ''; };
+      const clear = () => { box.textContent = ''; if (${lexical}) box.__lexicalEditor.setEditorState({ root: { children: [{ children: [] }] } }); };
       if (${clearDelayMs} === 0) clear();
       else if (${clearDelayMs} !== null) setTimeout(() => { clear(); fetch('/composer-cleared'); }, ${clearDelayMs});
       if (${failSecondSend}) box.addEventListener('input', clear);
@@ -730,6 +745,13 @@ try {
   console.log('Bulk tab: an empty account-name field blocks a single-link send');
   await evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = 'Test Shop',
     document.querySelector('#bulk-account-name').dispatchEvent(new Event('change')), true)`);
+
+  // Confirmed live against real Messenger: execCommand/synthetic input/synthetic paste are all silently discarded
+  // by its Lexical-based composer. This proves insertComposerText's __lexicalEditor path (not just the
+  // execCommand fallback every other scenario exercises) actually lands the text and the send goes through.
+  bulk = await bulkScenario({}, { lexical: true });
+  expectBulk('a Lexical-based composer (real Messenger) has its text inserted via setEditorState, not execCommand', bulk,
+    bulk.marked === '111' && bulk.className.includes('success'));
 } finally {
   socket?.close();
   browser.kill();
