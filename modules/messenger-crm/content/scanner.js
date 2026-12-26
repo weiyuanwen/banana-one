@@ -239,38 +239,34 @@
     return editors.find((element) => /nhắn tin|message|reply|viết cho|write to/i.test(element.getAttribute("aria-label") || "")) || editors.at(-1);
   }
 
-  // Messenger's composer is a Lexical editor (data-lexical-editor="true"): it reconciles its own DOM from an
-  // internal EditorState and silently discards any text inserted via execCommand or a synthetic input/paste event,
-  // since those never reach Lexical's own (trusted-event-only) update pipeline — confirmed against the live site:
-  // execCommand, synthetic beforeinput (with and without a native Selection set first), and synthetic paste all
-  // left the composer empty. __lexicalEditor is the live LexicalEditor instance Lexical itself attaches to the
-  // root DOM node; rebuilding its EditorState with a plain text node and calling setEditorState is the one method
-  // that worked. Falls back to the old execCommand path for a plain (non-Lexical) contenteditable — covers the
-  // test fixture, and any future composer that isn't Lexical.
-  function insertComposerText(composer, text) {
-    const editor = composer.__lexicalEditor;
-    if (editor && typeof editor.getEditorState === "function") {
-      try {
-        const state = editor.getEditorState().toJSON();
-        const paragraph = state.root.children[0];
-        if (paragraph) {
-          paragraph.children = text
-            ? [{ detail: 0, format: 0, mode: "normal", style: "", text, type: "text", version: 1 }]
-            : [];
-          editor.setEditorState(editor.parseEditorState(JSON.stringify(state)));
-          return;
-        }
-      } catch { /* fall through to the execCommand path below */ }
+  // Messenger's composer is a Lexical editor: it reverts text put in the DOM by execCommand or synthetic input/paste
+  // events, and only its own setEditorState works (confirmed live). That lives on composer.__lexicalEditor, a page-world
+  // property this isolated-world script cannot see, and facebook.com's CSP can refuse an injected <script>, so the
+  // service worker does it with chrome.scripting in the MAIN world. Other composers take the execCommand path.
+  async function insertComposerText(composer, text) {
+    if (composer.dataset.lexicalEditor === "true") {
+      const marker = crypto.randomUUID();
+      composer.setAttribute("data-banana-composer", marker);
+      try { await chrome.runtime.sendMessage({ type: "MESSENGER_INSERT_TEXT", marker, text }); }
+      finally { composer.removeAttribute("data-banana-composer"); }
+      return;
     }
     composer.textContent = "";
     if (text) document.execCommand("insertText", false, text);
     composer.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
   }
 
+  // Whole-label match: Messenger also has "Gửi lượt thích" (sends a like), "Gửi nhãn dán"... buttons.
   function findSendButton() {
-    // Real Messenger's Send element is labelled "Nhấn Enter để gửi" ("Press Enter to send"), not a bare "Gửi"/"Send".
     return [...document.querySelectorAll('button,[role="button"]')].filter(visible)
-      .find((element) => /\bgửi\b|\bsend\b/i.test((element.getAttribute("aria-label") || element.innerText || "").trim()));
+      .find((element) => /^(gửi|send|nhấn enter để gửi|press enter to send)$/i.test((element.getAttribute("aria-label") || element.innerText || "").trim()));
+  }
+
+  function pressEnter(composer) {
+    composer.focus();
+    const init = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
+    composer.dispatchEvent(new KeyboardEvent("keydown", init));
+    composer.dispatchEvent(new KeyboardEvent("keyup", init));
   }
 
   // text may be empty when an image is attached. accountName is checked whenever the caller passes one (bulk send does).
@@ -284,8 +280,11 @@
     if (accountName !== undefined && !accountMatches(accountName)) return { ok: false, error: "account-mismatch" };
     if (!composer) return { ok: false, error: "composer-not-found" };
     composer.focus();
-    insertComposerText(composer, text);
-    if (composer.innerText.trim() !== text) return { ok: false, error: "message-entry-failed" };
+    await insertComposerText(composer, text);
+    // Lexical's own DOM paint can lag its setEditorState call, so recheck briefly rather than reading innerText
+    // exactly once right after calling it.
+    const entered = await poll(() => composer.innerText.trim() === text, 2000);
+    if (!entered) return { ok: false, error: "message-entry-failed" };
     await wait(120);
     if (image) {
       const attached = await attachImage(image);
@@ -294,15 +293,16 @@
     // Fixed settle time before clicking, whether or not there's an image: gives Messenger's own UI (text entry,
     // image upload preview) time to catch up before Send is clicked.
     await wait(3000);
-    const send = await poll(findSendButton);
-    if (!send) return { ok: false, error: "send-button-not-found" };
+    const send = await poll(findSendButton, 2000);
     // The waits above are long enough for the tab to have moved to another conversation.
     if (wrongConversation()) return { ok: false, error: "conversation-mismatch" };
-    // Fire-and-forget, sent before the click: if the tab dies right after clicking (channel lost, sendMessage's
+    // Fire-and-forget, sent before the click (or Enter): if the tab dies right after clicking (channel lost, sendMessage's
     // promise rejects with no response), this marker is the only evidence the dashboard has that Send was actually
     // clicked, since scanner.js's own return value never arrives in that case.
     chrome.runtime.sendMessage({ type: "MESSENGER_SEND_CLICKED", conversationId }).catch(() => {});
-    send.click();
+    // One or the other, never both: a second attempt could send the message twice.
+    if (send) send.click();
+    else pressEnter(findComposer() || composer);
     // Best effort, not proof of delivery: Messenger's real "message sent" signal is not known from this codebase, so
     // wait a minimum settle time and then for the composer to be empty again. An image leaves no trace in the composer
     // text, so it only gets a longer settle time for the upload; tune these against the live site.

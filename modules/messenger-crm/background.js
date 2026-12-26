@@ -19,6 +19,27 @@
     }
   });
 
+  // Runs in the page's own world, so it must not use anything from outside its body.
+  function setLexicalText(marker, text) {
+    const editor = document.querySelector(`[data-banana-composer="${marker}"]`)?.__lexicalEditor;
+    const state = editor?.getEditorState().toJSON();
+    const paragraph = state?.root.children[0];
+    if (!paragraph) return false;
+    state.root.children = [paragraph];
+    paragraph.children = text ? [{ detail: 0, format: 0, mode: "normal", style: "", text, type: "text", version: 1 }] : [];
+    editor.setEditorState(editor.parseEditorState(JSON.stringify(state)));
+    return true;
+  }
+
+  BananaRouter.on("MESSENGER_INSERT_TEXT", async (message, sender) => {
+    if (!isMessengerUrl(sender.tab?.url)) return { ok: false };
+    const [injection] = await chrome.scripting.executeScript({
+      target: { tabId: sender.tab.id, frameIds: [sender.frameId] }, world: "MAIN",
+      func: setLexicalText, args: [message.marker, message.text]
+    });
+    return { ok: injection?.result === true };
+  });
+
   // Quietly saves the newest 100 conversations whenever Messenger loads, once settings exist and facebook.com is authorised.
   async function autoScan(tabId, tabUrl) {
     if (!isMessengerUrl(tabUrl) || autoScans.get(tabId) === tabUrl) return;

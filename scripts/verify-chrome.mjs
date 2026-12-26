@@ -24,11 +24,21 @@ const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (req.url.startsWith('/text')) return res.end(textPage);
   if (req.url === '/composer-cleared') { composerClears++; return res.end(''); }
-  if (req.url === '/send-clicked') { sendClickedAt = Date.now(); return res.end(''); }
+  if (req.url.startsWith('/send-clicked')) {
+    sendClickedAt = Date.now();
+    lastSend = Object.fromEntries(new URL(req.url, 'https://x').searchParams);
+    return res.end('');
+  }
+  if (req.url === '/decoy-clicked') { decoyClicks++; return res.end(''); }
   if (req.url.startsWith('/messages/')) {
     const conversationId = req.url.match(/^\/messages\/t\/(\d+)/)?.[1];
     if (conversationId) conversationHits.push({ id: conversationId, at: Date.now() });
     if (conversationId && conversationId === hangConversation) return; // never answers: the tab never finishes loading
+    // Like facebook.com, refuse inline scripts the page did not nonce: an injected <script> must not be a way in.
+    if (messengerPage.includes('data-lexical-editor')) {
+      res.setHeader('Content-Security-Policy', "script-src 'nonce-banana'; script-src-attr 'unsafe-inline'");
+      return res.end(messengerPage.replaceAll('<script>', '<script nonce="banana">'));
+    }
     return res.end(messengerPage);
   }
   if (req.url.includes('virtual=1')) {
@@ -57,31 +67,51 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 //   clearDelayMs            how long after Send the composer empties (null: never); it then requests /composer-cleared
 //   leaveOnClick: n         the tab navigates away on the n-th Send click, before the content script can answer
 //   account                 the signed-in profile name
-//   lexical: true           the composer mimics real Messenger's Lexical editor (__lexicalEditor on the DOM node,
-//                            text only settable via getEditorState/parseEditorState/setEditorState — proven live
-//                            against real Messenger, where execCommand/synthetic input/paste are all silently
-//                            discarded). Default (false) is the plain contenteditable every other scenario uses.
+//   lexical: true           the composer mimics real Messenger's Lexical editor: only setEditorState (reached through the
+//                            page-world __lexicalEditor property) changes it, any other DOM edit is reverted. The
+//                            page has a CSP, a "Gửi nhãn dán" button before Send, and a "Gửi lượt thích" button that
+//                            turns into Send once the editor state has text. Enter in the composer also sends.
+//   sendButton: false       (lexical only) the like button never turns into Send, so only Enter can send
 //   sendLabel               the Send element's aria-label; default 'Gửi'. Real Messenger's is "Nhấn Enter để gửi"
 //                            ("Press Enter to send") — a div[role=button], not a <button> — confirmed live.
-function buildMessengerPage({ fileInput = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop', lexical = false, sendLabel = 'Gửi' } = {}) {
-  const composer = `<div contenteditable="true" role="textbox" aria-label="${lexical ? 'Viết cho Khách' : 'Nhắn tin'}" id="composer"></div><div role="button" aria-label="${sendLabel}" onclick="onSend()">Gửi</div>`
+//   lexicalRenderDelayMs    (lexical only) delays the Lexical mock's DOM paint after setEditorState, simulating
+//                            async reconciliation on the real site.
+function buildMessengerPage({ fileInput = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop', lexical = false, sendLabel = 'Gửi', sendButton = true, lexicalRenderDelayMs = 0 } = {}) {
+  const composer = (lexical ? `<div role="button" aria-label="Gửi nhãn dán" onclick="fetch('/decoy-clicked')">Nhãn dán</div>` : '')
+    + `<div contenteditable="true" role="textbox" aria-label="${lexical ? 'Viết cho Khách' : 'Nhắn tin'}" ${lexical ? 'data-lexical-editor="true"' : ''} id="composer"></div>`
+    + `<div role="button" id="send" aria-label="${lexical ? 'Gửi lượt thích' : sendLabel}" onclick="this.ariaLabel === 'Gửi lượt thích' ? fetch('/decoy-clicked') : onSend('click')">Gửi</div>`
     + (fileInput ? `<input type="file" accept="image/*" style="display:none" onchange="window.__attachCount = (window.__attachCount||0)+1, document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">` : '');
-  const lexicalSetup = lexical ? `
+  // Runs after the composer markup: it needs the element to exist.
+  const lexicalSetup = lexical ? `<script>
     (() => {
       const box = document.querySelector('#composer');
       let state = { root: { children: [{ children: [] }] } };
+      let painted = '';
+      const textOf = () => (state.root.children[0]?.children || []).map((c) => c.text || '').join('');
+      const paint = () => {
+        painted = textOf();
+        box.textContent = painted;
+        document.querySelector('#send').ariaLabel = painted && ${sendButton} ? '${sendLabel}' : 'Gửi lượt thích';
+      };
+      new MutationObserver(() => { if (box.textContent !== painted) box.textContent = painted; })
+        .observe(box, { childList: true, characterData: true, subtree: true });
+      box.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && textOf()) onSend('enter'); });
       box.__lexicalEditor = {
         getEditorState: () => ({ toJSON: () => JSON.parse(JSON.stringify(state)) }),
         parseEditorState: (json) => JSON.parse(json),
-        setEditorState: (newState) => { state = newState; box.textContent = (state.root.children[0]?.children || []).map((c) => c.text || '').join(''); }
+        setEditorState: (newState) => {
+          state = newState;
+          if (${lexicalRenderDelayMs} > 0) setTimeout(paint, ${lexicalRenderDelayMs});
+          else paint();
+        }
       };
-    })();` : '';
+    })();
+  </script>` : '';
   const script = `<script>
     let clicks = 0;
-    ${lexicalSetup}
-    function onSend() {
-      fetch('/send-clicked');
+    function onSend(via) {
       const box = document.querySelector('[contenteditable]');
+      fetch('/send-clicked?via=' + via + '&text=' + encodeURIComponent(box.textContent));
       clicks++;
       window.__lastSent = box.textContent;
       const clear = () => { box.textContent = ''; if (${lexical}) box.__lexicalEditor.setEditorState({ root: { children: [{ children: [] }] } }); };
@@ -93,12 +123,14 @@ function buildMessengerPage({ fileInput = true, failSecondSend = false, composer
   </script>`;
   return `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"${account}","USER_ID":"1"}]}</script>${script}`
     + `<div role="grid" aria-label="Đoạn chat"><div>${messengerRow('111', 'Khách A', '5 tuần trước')}${messengerRow('222', 'Khách B', '2 giờ trước')}</div></div>`
-    + (composerDelayMs ? `<div id="late"></div><script>setTimeout(() => { document.querySelector('#late').innerHTML = ${JSON.stringify(composer)}; }, ${composerDelayMs});</script>` : composer);
+    + (composerDelayMs ? `<div id="late"></div><script>setTimeout(() => { document.querySelector('#late').innerHTML = ${JSON.stringify(composer)}; }, ${composerDelayMs});</script>` : composer) + lexicalSetup;
 }
 let messengerPage = buildMessengerPage();
 let hangConversation = null;
 let composerClears = 0;
 let sendClickedAt = 0;
+let lastSend = {}; // { via: 'click' | 'enter', text } of the latest send the fixture page accepted
+let decoyClicks = 0;
 const conversationHits = [];
 const crmRequests = [];
 const sentIds = new Set();
@@ -753,12 +785,18 @@ try {
   await evaluate(dashboard, `(document.querySelector('#bulk-account-name').value = 'Test Shop',
     document.querySelector('#bulk-account-name').dispatchEvent(new Event('change')), true)`);
 
-  // Confirmed live against real Messenger: execCommand/synthetic input/synthetic paste are all silently discarded
-  // by its Lexical-based composer. This proves insertComposerText's __lexicalEditor path (not just the
-  // execCommand fallback every other scenario exercises) actually lands the text and the send goes through.
-  bulk = await bulkScenario({}, { lexical: true });
-  expectBulk('a Lexical-based composer (real Messenger) has its text inserted via setEditorState, not execCommand', bulk,
-    bulk.marked === '111' && bulk.className.includes('success'));
+  // Real Messenger: a Lexical composer behind a CSP, with other "Gửi ..." buttons around the real Send.
+  const sentVia = (via) => bulk.marked === '111' && bulk.className.includes('success') && lastSend.via === via && lastSend.text === 'Chào' && decoyClicks === 0;
+  for (const [label, via, options] of [
+    ['a Lexical composer gets its text through the page world, and the exact Send button is clicked', 'click', {}],
+    ['a Lexical composer whose DOM paint lags setEditorState by 500ms is still sent', 'click', { lexicalRenderDelayMs: 500 }],
+    ['Enter sends when no Send button is found, without clicking the like or sticker button', 'enter', { sendButton: false }]
+  ]) {
+    lastSend = {};
+    decoyClicks = 0;
+    bulk = await bulkScenario({}, { lexical: true, sendLabel: 'Nhấn Enter để gửi', ...options });
+    expectBulk(label, { ...bulk, lastSend, decoyClicks }, sentVia(via));
+  }
 
   // Send always waits a fixed settle time after text/image entry before clicking, whether or not there's an
   // image — gives Messenger's own UI time to catch up before the click (confirmed necessary on the real site).
@@ -769,12 +807,6 @@ try {
     throw Error('Send was not delayed by the required settle time: ' + (sendClickedAt - beforeDelaySend) + 'ms');
   }
   console.log('Bulk send: Send is clicked only after a fixed settle wait following text/image entry');
-
-  // Confirmed live against real Messenger: the Send element's aria-label is "Nhấn Enter để gửi", not "Gửi" —
-  // findSendButton's old exact-match regex never found it, so Send was never clicked.
-  bulk = await bulkScenario({}, { sendLabel: 'Nhấn Enter để gửi' });
-  expectBulk('a real Send element labelled "Nhấn Enter để gửi" is still found and clicked', bulk,
-    bulk.marked === '111' && bulk.className.includes('success'));
 } finally {
   socket?.close();
   browser.kill();
