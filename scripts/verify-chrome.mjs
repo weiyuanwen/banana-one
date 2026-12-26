@@ -41,13 +41,20 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 // inline change listener setting document.title is a deterministic test signal only: the real live-Messenger
 // "image attached" signal is unknown from this codebase and must be found by hand against the real site before
 // shipping — this fixture only proves the DataTransfer/File wiring, not Messenger's actual preview markup.
-const messengerComposer = `<div contenteditable="true" role="textbox" aria-label="Nhắn tin"></div><button aria-label="Gửi">Gửi</button>`
-  + `<input type="file" accept="image/*" style="display:none" onchange="document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">`;
-const messengerPage = `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"Test Shop","USER_ID":"1"}]}</script>`
-  + `<div role="grid" aria-label="Đoạn chat"><div>${messengerRow('111', 'Khách A', '5 tuần trước')}${messengerRow('222', 'Khách B', '2 giờ trước')}</div></div>`
-  + messengerComposer;
+// includeFileInput=false models Messenger's attach widget being missing (Task 4 scenario: attach-input-not-found).
+// The change listener also bumps window.__attachCount, alongside its existing document.title behavior, so a test can
+// prove an image is re-attached on each repeat of a multi-message send rather than only attached once and dropped.
+function buildMessengerPage(includeFileInput = true) {
+  const composer = `<div contenteditable="true" role="textbox" aria-label="Nhắn tin"></div><button aria-label="Gửi">Gửi</button>`
+    + (includeFileInput ? `<input type="file" accept="image/*" style="display:none" onchange="window.__attachCount = (window.__attachCount||0)+1, document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">` : '');
+  return `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"Test Shop","USER_ID":"1"}]}</script>`
+    + `<div role="grid" aria-label="Đoạn chat"><div>${messengerRow('111', 'Khách A', '5 tuần trước')}${messengerRow('222', 'Khách B', '2 giờ trước')}</div></div>`
+    + composer;
+}
+let messengerPage = buildMessengerPage();
 const crmRequests = [];
 const sentIds = new Set();
+let failMarkSent = false; // Task 4 scenario: the backend's mark-sent call fails every time, to prove exhausted retries halt the whole run.
 const crmServer = createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, accept');
@@ -59,6 +66,7 @@ const crmServer = createServer((req, res) => {
   req.on('end', () => {
     crmRequests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body: body ? JSON.parse(body) : null });
     if (req.method === 'POST' && /\/mark-sent$/.test(req.url)) {
+      if (failMarkSent) { res.statusCode = 500; return res.end(JSON.stringify({ error: 'mark-sent-failed' })); }
       sentIds.add(req.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1]);
       return res.end(JSON.stringify({ sent_count: 1, last_sent_at: new Date().toISOString() }));
     }
@@ -114,6 +122,16 @@ try {
     const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, session);
     if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
     return result.result.value;
+  }
+  // Task 4 (bulk send): run() resolves well after the CDP call that starts it, so poll a global flag it sets on completion.
+  async function pollUntil(fn, predicate, tries = 150, intervalMs = 200) {
+    let value;
+    for (let i = 0; i < tries; i++) {
+      value = await fn();
+      if (predicate(value)) return value;
+      await new Promise((done) => setTimeout(done, intervalMs));
+    }
+    return value;
   }
   const production = await call('Extensions.loadUnpacked', { path: resolve('.') });
   console.log('Production manifest loaded:', !!production.id);
@@ -390,6 +408,105 @@ try {
   }
   if (bulkImagePreview.hidden !== false || !bulkImagePreview.src.startsWith('data:image/png')) throw Error('Bulk live image preview failed: ' + JSON.stringify(bulkImagePreview));
   console.log('Bulk tab: live image preview updates after attaching a file');
+
+  // Task 4: the send loop. Opens each unsent contact's own conversation tab, sends, marks sent on the (idempotent)
+  // backend, closes the tab, waits, repeats — until recipientCount is reached or stop() is called. The CRM API client
+  // check above already marked "222" sent directly, so reset sentIds for a clean 2-contact unsent pool.
+  await evaluate(popup, `(globalThis.__messengerOpens = [], chrome.tabs.onCreated.addListener((tab) => {
+    const url = tab.url || tab.pendingUrl || '';
+    if (url.includes('/messages/t/') && !url.endsWith('/messages/t/')) globalThis.__messengerOpens.push(tab.id);
+  }), true)`);
+
+  // Scenario 1: a normal run sends to both unsent contacts, marks each sent exactly once, and empties the bulk list.
+  sentIds.clear();
+  const markSentBefore1 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).length;
+  await evaluate(dashboard, `(globalThis.__run1 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:2,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run1 = true; }), true)`);
+  await pollUntil(() => evaluate(dashboard, 'globalThis.__run1'), (value) => value === true);
+  const markSentDuring1 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).slice(markSentBefore1);
+  const bulkAfterRun1 = await evaluate(dashboard, `({ rows: document.querySelectorAll('#bulk-contacts-body tr:not(.empty)').length, status: document.querySelector('#bulk-status').textContent })`);
+  if (markSentDuring1.length !== 2 || markSentDuring1.map((item) => item.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1]).sort().join() !== '111,222'
+    || bulkAfterRun1.rows !== 0 || !bulkAfterRun1.status.includes('2')) {
+    throw Error('Bulk send scenario 1 (normal run) failed: ' + JSON.stringify({ markSentDuring1, bulkAfterRun1 }));
+  }
+  console.log('Bulk send: run() sends to both unsent contacts, marks each sent once, empties the contact list');
+
+  // Scenario 2: the backend's mark-sent fails every time. The message already went out for contact 1, so the exhausted
+  // retry must halt the WHOLE run (not skip to contact 2) — never let a sent message go untracked.
+  sentIds.clear();
+  failMarkSent = true;
+  const opensBefore2 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
+  await evaluate(dashboard, `(globalThis.__run2 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:2,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run2 = true; }), true)`);
+  await pollUntil(() => evaluate(dashboard, 'globalThis.__run2'), (value) => value === true);
+  failMarkSent = false;
+  const opensAfter2 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
+  const statusClass2 = await evaluate(dashboard, `document.querySelector('#bulk-status').className`);
+  if (opensAfter2 - opensBefore2 !== 1 || sentIds.size !== 0 || !statusClass2.includes('error')) {
+    throw Error('Bulk send scenario 2 (mark-sent always fails) failed: ' + JSON.stringify({ opened: opensAfter2 - opensBefore2, sentIds: [...sentIds], statusClass2 }));
+  }
+  console.log('Bulk send: exhausted mark-sent retries halt the whole run after exactly one tab, nothing left marked sent');
+
+  // Scenario 3: recipientCount larger than the unsent pool still finishes (does not hang), sending to every contact.
+  sentIds.clear();
+  await evaluate(dashboard, `(globalThis.__run3 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:50,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run3 = true; }), true)`);
+  await pollUntil(() => evaluate(dashboard, 'globalThis.__run3'), (value) => value === true);
+  // (The CRM fixture's GET handler re-derives "unsent" from the raw sync history without deduping by conversation_id,
+  // so after the earlier full-scan-resume test resynced "222" a second time, the pool fetchBatch sees here has 3 raw
+  // rows for 2 unique contacts — a fixture quirk, not a bulk-send bug. What matters is every unique contact got sent.)
+  const statusClass3 = await evaluate(dashboard, `document.querySelector('#bulk-status').className`);
+  if (sentIds.size !== 2 || !sentIds.has('111') || !sentIds.has('222') || !statusClass3.includes('success')) {
+    throw Error('Bulk send scenario 3 (recipientCount over pool size) failed: ' + JSON.stringify({ sentIds: [...sentIds], statusClass3 }));
+  }
+  console.log('Bulk send: recipientCount above the unsent pool size still finishes, sending to every available contact');
+
+  // Scenario 4: stop() while the first contact's tab is still open must prevent a second tab from ever opening.
+  sentIds.clear();
+  const opensBefore4 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
+  await evaluate(dashboard, `(globalThis.__run4 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:2,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run4 = true; }), true)`);
+  // Wait for confirmation that the first contact's tab has actually opened before stopping, so the test deterministically
+  // exercises "stop while contact 1 is in flight" instead of racing stop() against fetchBatch's own async work.
+  await pollUntil(() => evaluate(popup, 'globalThis.__messengerOpens').then((opens) => opens.length), (length) => length > opensBefore4);
+  await evaluate(dashboard, 'BananaBulkSend.stop()');
+  await pollUntil(() => evaluate(dashboard, 'globalThis.__run4'), (value) => value === true);
+  const opensAfter4 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
+  if (opensAfter4 - opensBefore4 !== 1) throw Error('Bulk send scenario 4 (stop mid-run) failed: opened ' + (opensAfter4 - opensBefore4) + ' tab(s), expected 1');
+  console.log('Bulk send: stop() during the first contact prevents a second tab from ever opening');
+
+  // Scenario 5: the Messenger page has no attach widget (attachImage returns attach-input-not-found). The message was
+  // never sent, so the contact must never be marked sent, and must still be in the unsent pool for the next run.
+  sentIds.clear();
+  messengerPage = buildMessengerPage(false);
+  await evaluate(dashboard, `(globalThis.__run5 = null, BananaBulkSend.run({text:'Chào',image:{base64:${JSON.stringify(pngBase64)},mime:'image/png'},recipientCount:1,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run5 = true; }), true)`);
+  await pollUntil(() => evaluate(dashboard, 'globalThis.__run5'), (value) => value === true);
+  messengerPage = buildMessengerPage(true);
+  const status5 = await evaluate(dashboard, `document.querySelector('#bulk-status').textContent`);
+  if (sentIds.size !== 0 || !status5.includes('0/1')) {
+    throw Error('Bulk send scenario 5 (missing attach input) failed: ' + JSON.stringify({ sentIds: [...sentIds], status5 }));
+  }
+  await evaluate(dashboard, `(globalThis.__run5b = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:1,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run5b = true; }), true)`);
+  await pollUntil(() => evaluate(dashboard, 'globalThis.__run5b'), (value) => value === true);
+  if (sentIds.size !== 1) throw Error('Bulk send scenario 5 follow-up failed: the contact was not still findable in the unsent pool: ' + JSON.stringify([...sentIds]));
+  console.log('Bulk send: a send failure (missing attach input) never marks the contact sent, and it stays unsent for the next run');
+
+  // Scenario 6: messagesPerContact repeats must re-attach the image on every repeat, not just the first — proven by
+  // the fixture's file-input change listener firing once per repeat.
+  sentIds.clear();
+  const opensBefore6 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
+  await evaluate(dashboard, `(globalThis.__run6 = null, BananaBulkSend.run({text:'Chào',image:{base64:${JSON.stringify(pngBase64)},mime:'image/png'},recipientCount:1,messagesPerContact:2,delaySeconds:0.05}).then(() => { globalThis.__run6 = true; }), true)`);
+  // Read window.__attachCount via the extension's own chrome.scripting API against the exact tab id the onCreated
+  // listener already captured, rather than racing to discover-and-attach a second raw CDP session by URL: that
+  // approach found the right page but was fragile under real-run timing (sometimes read before the race settled).
+  await pollUntil(() => evaluate(popup, 'globalThis.__messengerOpens').then((opens) => opens.length), (length) => length > opensBefore6);
+  const sendTabId6 = (await evaluate(popup, 'globalThis.__messengerOpens')).at(-1);
+  const attachCount6 = await pollUntil(
+    // world: 'MAIN' — the inline onchange handler sets window.__attachCount in the page's own main world, not the
+    // isolated world chrome.scripting.executeScript injects into by default.
+    () => evaluate(popup, `chrome.scripting.executeScript({ target: { tabId: ${sendTabId6} }, world: 'MAIN', func: () => window.__attachCount || 0 })
+      .then((results) => results[0]?.result || 0).catch(() => 0)`),
+    (count) => count >= 2
+  );
+  await pollUntil(() => evaluate(dashboard, 'globalThis.__run6'), (value) => value === true);
+  if (attachCount6 !== 2) throw Error('Bulk send scenario 6 (repeat re-attach) failed: attach listener fired ' + attachCount6 + ' time(s), expected 2');
+  console.log('Bulk send: messagesPerContact repeats re-attach the image each time, not just once');
 } finally {
   socket?.close();
   browser.kill();
