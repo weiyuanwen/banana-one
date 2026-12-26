@@ -61,8 +61,10 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 //                            text only settable via getEditorState/parseEditorState/setEditorState — proven live
 //                            against real Messenger, where execCommand/synthetic input/paste are all silently
 //                            discarded). Default (false) is the plain contenteditable every other scenario uses.
-function buildMessengerPage({ fileInput = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop', lexical = false } = {}) {
-  const composer = `<div contenteditable="true" role="textbox" aria-label="${lexical ? 'Viết cho Khách' : 'Nhắn tin'}" id="composer"></div><button aria-label="Gửi" onclick="onSend()">Gửi</button>`
+//   sendLabel               the Send element's aria-label; default 'Gửi'. Real Messenger's is "Nhấn Enter để gửi"
+//                            ("Press Enter to send") — a div[role=button], not a <button> — confirmed live.
+function buildMessengerPage({ fileInput = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop', lexical = false, sendLabel = 'Gửi' } = {}) {
+  const composer = `<div contenteditable="true" role="textbox" aria-label="${lexical ? 'Viết cho Khách' : 'Nhắn tin'}" id="composer"></div><div role="button" aria-label="${sendLabel}" onclick="onSend()">Gửi</div>`
     + (fileInput ? `<input type="file" accept="image/*" style="display:none" onchange="window.__attachCount = (window.__attachCount||0)+1, document.title = 'attached:' + (this.files[0] ? this.files[0].size : 0)">` : '');
   const lexicalSetup = lexical ? `
     (() => {
@@ -767,6 +769,12 @@ try {
     throw Error('Send was not delayed by the required settle time: ' + (sendClickedAt - beforeDelaySend) + 'ms');
   }
   console.log('Bulk send: Send is clicked only after a fixed settle wait following text/image entry');
+
+  // Confirmed live against real Messenger: the Send element's aria-label is "Nhấn Enter để gửi", not "Gửi" —
+  // findSendButton's old exact-match regex never found it, so Send was never clicked.
+  bulk = await bulkScenario({}, { sendLabel: 'Nhấn Enter để gửi' });
+  expectBulk('a real Send element labelled "Nhấn Enter để gửi" is still found and clicked', bulk,
+    bulk.marked === '111' && bulk.className.includes('success'));
 } finally {
   socket?.close();
   browser.kill();

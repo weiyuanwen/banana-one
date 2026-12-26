@@ -268,8 +268,9 @@
   }
 
   function findSendButton() {
+    // Real Messenger's Send element is labelled "Nhấn Enter để gửi" ("Press Enter to send"), not a bare "Gửi"/"Send".
     return [...document.querySelectorAll('button,[role="button"]')].filter(visible)
-      .find((element) => /^(gửi|send)$/i.test((element.getAttribute("aria-label") || element.innerText || "").trim()));
+      .find((element) => /\bgửi\b|\bsend\b/i.test((element.getAttribute("aria-label") || element.innerText || "").trim()));
   }
 
   // text may be empty when an image is attached. accountName is checked whenever the caller passes one (bulk send does).
