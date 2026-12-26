@@ -43,11 +43,11 @@
     return request(settings, url.href);
   }
 
-  function markSent(settings, conversationId, attemptId) {
+  function markSent(settings, conversationId, attemptId, message) {
     return request(settings, "/messenger/contacts/" + conversationId + "/mark-sent", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ facebook_account_name: settings.accountName, attempt_id: attemptId })
+      body: JSON.stringify({ facebook_account_name: settings.accountName, attempt_id: attemptId, message })
     });
   }
 

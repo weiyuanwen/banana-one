@@ -318,10 +318,10 @@ async function sendAllRepeats(tabId, text, image, conversationId, accountName, r
 // attemptId is reused across every retry of the same contact so the (idempotent) backend never records two
 // mark-sent attempts for one send. Exhausting retries throws, which run() treats as a reason to halt the whole
 // run rather than move on: the message already went out, so silently skipping would drop it from tracking.
-async function markSentWithRetry(settings, conversationId) {
+async function markSentWithRetry(settings, conversationId, message) {
   const attemptId = crypto.randomUUID();
   for (let tries = 1; ; tries++) {
-    try { return await BananaCrmApi.markSent(settings, conversationId, attemptId); }
+    try { return await BananaCrmApi.markSent(settings, conversationId, attemptId, message); }
     catch (error) { if (tries >= 3) throw error; await wait(500); }
   }
 }
@@ -382,7 +382,7 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
           // At least one repeat sent, or may have: track it as sent even if a later repeat failed. Wrongly treating it
           // as unsent would message the same person again on the next run.
           sentButUnmarked = contact;
-          await markSentWithRetry(settings, contact.conversation_id);
+          await markSentWithRetry(settings, contact.conversation_id, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"));
           sentButUnmarked = null;
           removeContactRow(contact.conversation_id);
           sent++;

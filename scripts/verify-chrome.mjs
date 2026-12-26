@@ -703,6 +703,8 @@ try {
     if (!result.finished || !ok) throw Error(`Bulk send (${label}) failed: ` + JSON.stringify(result));
     console.log('Bulk send:', label);
   };
+  // The message text recorded on the backend by the latest mark-sent call.
+  const savedMessage = () => crmRequests.findLast((item) => /\/mark-sent$/.test(item.url)).body.message;
   // The message image is still attached from the preview test above.
   const clickSend = (text, count) => `(document.querySelector('#bulk-message-text').value = ${JSON.stringify(text)},
     document.querySelector('#bulk-recipient-count').value = '${count}', document.querySelector('#bulk-send-button').click())`;
@@ -745,10 +747,12 @@ try {
   if (part(3)) {
   bulk = await bulkScenario(clickSend('Xin chào', 1));
   expectBulk('the typed recipient count (1 of 2) limits a run started with the Send button', bulk, bulk.marked === '111' && bulk.className.includes('success'));
+  if (savedMessage() !== 'Xin chào\n[Kèm ảnh]') throw Error('Sent text and image not recorded: ' + JSON.stringify(savedMessage()));
 
   lastSend = {};
   bulk = await bulkScenario(clickSend('', 1));
   expectBulk('an image with no text is sent', { ...bulk, lastSend }, lastSend.images === '1' && bulk.marked === '111' && bulk.className.includes('success'));
+  if (savedMessage() !== '[Kèm ảnh]') throw Error('Sent image not recorded: ' + JSON.stringify(savedMessage()));
 
   // The tab leaves on the first click (nothing confirmed) or on the second (one repeat confirmed): both may have reached
   // the contact, so both must be marked sent, with a warning naming them.
@@ -776,6 +780,8 @@ try {
   if (part(4)) {
   bulk = await bulkScenario({}, { composerDelayMs: 2000 });
   expectBulk('a composer that renders 2 s after load is waited for', bulk, bulk.marked === '111' && bulk.className.includes('success'));
+  if (savedMessage() !== 'Chào') throw Error('Sent text not recorded: ' + JSON.stringify(savedMessage()));
+  console.log('Bulk send: the message text is recorded on the backend with mark-sent');
 
   const clearsBefore = composerClears;
   bulk = await bulkScenario({}, { clearDelayMs: 2500 });
