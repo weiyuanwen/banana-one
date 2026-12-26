@@ -478,7 +478,7 @@ try {
     document.querySelector('#bulk-tab').click();
     return { bulkHidden: document.querySelector('#bulk-panel').hidden, scanHidden: document.querySelector('#scan-panel').hidden };
   })()`);
-  const bulkList = await pollUntil(() => evaluate(dashboard, `({ ids: [...new Set([...document.querySelectorAll('#bulk-contacts-body tr:not(.empty) td:nth-child(2)')].map((cell) => cell.textContent))].join(), pagerHidden: document.querySelector('#bulk-pager').hidden })`),
+  const bulkList = await pollUntil(() => evaluate(dashboard, `({ ids: [...new Set([...document.querySelectorAll('#bulk-contacts-body tr:not(.empty) td:nth-child(3)')].map((cell) => cell.textContent))].join(), pagerHidden: document.querySelector('#bulk-pager').hidden })`),
     (list) => list.ids === '111', 20);
   if (bulkTab.bulkHidden || !bulkTab.scanHidden || bulkList.ids !== '111' || !bulkList.pagerHidden) {
     throw Error('Bulk tab list failed: ' + JSON.stringify({ bulkTab, bulkList }));
@@ -708,6 +708,40 @@ try {
     document.querySelector('#bulk-recipient-count').value = '${count}', document.querySelector('#bulk-send-button').click())`;
 
   let bulk;
+  if (part(2)) {
+  // Ticked contacts: only they are sent to, in list order, whatever the recipient count says.
+  sentIds.clear();
+  await evaluate(dashboard, `document.querySelector('#bulk-load-button').click()`);
+  await pollUntil(() => evaluate(dashboard, `document.querySelectorAll('#bulk-contacts-body input[type=checkbox]').length`), (count) => count >= 2, 20);
+  const tick = (selector) => `document.querySelector('${selector}').click()`;
+  const row = (id) => `#bulk-contacts-body input[value="${id}"]`;
+  const picked = await evaluate(dashboard, `(() => {
+    const state = () => ({ ids: BananaBulkSend.selectedContacts().map((contact) => contact.conversation_id).join(), info: document.querySelector('#bulk-selected-info').textContent,
+      countDisabled: document.querySelector('#bulk-recipient-count').disabled, all: document.querySelector('#bulk-select-all').checked, some: document.querySelector('#bulk-select-all').indeterminate });
+    const none = state();
+    ${tick(row(222))}; const one = state();
+    ${tick(row(111))}; const both = state();
+    ${tick('#bulk-select-all')}; const cleared = state();
+    ${tick('#bulk-select-all')}; const all = state();
+    ${tick(row(111))}; const last = state();
+    return { none, one, both, cleared, all, last };
+  })()`);
+  if (picked.none.ids || picked.none.countDisabled || picked.one.ids !== '222' || !picked.one.some || !picked.one.countDisabled || !picked.one.info.includes('Đã chọn 1 khách')
+    || picked.both.ids !== '111,222' || !picked.both.all || picked.cleared.ids || picked.all.ids !== '111,222' || picked.last.ids !== '222') {
+    throw Error('Contact checkboxes failed: ' + JSON.stringify(picked));
+  }
+  const syncs = () => crmRequests.filter((item) => /\/contacts\/sync$/.test(item.url)).length;
+  const syncsBefore = syncs();
+  bulk = await bulkScenario(clickSend('Chào', 1));
+  expectBulk('only the ticked contact is sent to, and leaves the selection', { ...bulk, left: await evaluate(dashboard, `BananaBulkSend.selectedContacts().length`) },
+    bulk.marked === '222' && bulk.hits.map((hit) => hit.id).join() === '222' && await evaluate(dashboard, `BananaBulkSend.selectedContacts().length`) === 0);
+  // The background auto scan scrolls Messenger's chat list; tabs opened to send a message must be left alone.
+  if (syncs() !== syncsBefore) throw Error('The background scan ran in a tab opened for sending');
+  console.log('Bulk send: the background scan does not scroll the tabs opened for sending');
+  await evaluate(dashboard, `(${tick(row(111))}, document.querySelector('#bulk-account-name').dispatchEvent(new Event('change')), true)`);
+  if (await evaluate(dashboard, `BananaBulkSend.selectedContacts().length`)) throw Error('Changing the profile kept the old selection');
+  console.log('Bulk tab: changing the profile clears the selection');
+  }
   if (part(3)) {
   bulk = await bulkScenario(clickSend('Xin chào', 1));
   expectBulk('the typed recipient count (1 of 2) limits a run started with the Send button', bulk, bulk.marked === '111' && bulk.className.includes('success'));

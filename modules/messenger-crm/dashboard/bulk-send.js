@@ -37,6 +37,7 @@ async function loadBulkAccountName() {
 }
 bulkAccountNameInput.addEventListener("change", () => {
   chrome.storage.local.set({ [BULK_ACCOUNT_KEY]: bulkAccountNameInput.value.trim() });
+  clearSelection(); // the ticked conversations belong to the previous profile
   if (!running) loadBulkContacts(1);
 });
 async function bulkSettings(accountName = bulkAccountNameInput.value.trim()) {
@@ -53,6 +54,7 @@ async function loadBulkListUrl() {
 }
 bulkListUrlInput.addEventListener("change", () => {
   chrome.storage.local.set({ [BULK_LIST_URL_KEY]: bulkListUrlInput.value.trim() });
+  clearSelection();
   if (!running) loadBulkContacts(1);
 });
 const bulkLoadButton = document.querySelector("#bulk-load-button");
@@ -85,6 +87,56 @@ function extractConversationId(url) {
   const match = String(url || "").trim().match(/^https:\/\/(?:www\.)?facebook\.com(?::\d+)?\/messages\/t\/(\d+)\/?$/);
   return match ? match[1] : null;
 }
+
+// Background.js reads the mark and does not auto-scan (scroll) a tab opened to send a message.
+const sendTabKey = (tabId) => "banana.messenger.sendTab." + tabId;
+async function openSendTab(url) {
+  const tab = await chrome.tabs.create({ url, active: true });
+  await chrome.storage.session.set({ [sendTabKey(tab.id)]: true });
+  return tab;
+}
+async function closeSendTab(tab) {
+  await chrome.tabs.remove(tab.id).catch(() => {});
+  await chrome.storage.session.remove(sendTabKey(tab.id));
+}
+
+// Ticked contacts by conversation_id, kept across pages; position is the place in the whole list, so sending keeps list order.
+const bulkSelected = new Map();
+const bulkSelectAll = document.querySelector("#bulk-select-all");
+const bulkSelectedInfo = document.querySelector("#bulk-selected-info");
+const rowCheckboxes = () => [...bulkContactsBody.querySelectorAll("input[type=checkbox]")];
+const selectedContacts = () => [...bulkSelected.values()].sort((a, b) => a.position - b.position).map((item) => item.contact);
+
+function setSelected(id, selected) {
+  const index = bulkContacts.findIndex((contact) => contact.conversation_id === id);
+  if (selected) bulkSelected.set(id, { contact: bulkContacts[index], position: (bulkCurrentPage - 1) * PER_PAGE + index });
+  else bulkSelected.delete(id);
+}
+function renderSelection() {
+  const boxes = rowCheckboxes();
+  for (const box of boxes) {
+    box.checked = bulkSelected.has(box.value);
+    box.disabled = running;
+  }
+  const ticked = boxes.filter((box) => box.checked).length;
+  bulkSelectAll.checked = ticked > 0 && ticked === boxes.length;
+  bulkSelectAll.indeterminate = ticked > 0 && ticked < boxes.length;
+  bulkSelectAll.disabled = running || !boxes.length;
+  bulkRecipientCount.disabled = bulkSelected.size > 0; // the ticked contacts decide who is sent to
+  bulkSelectedInfo.textContent = bulkSelected.size ? t("crm.bulk.selected", { count: bulkSelected.size }) : "";
+}
+function clearSelection() {
+  bulkSelected.clear();
+  renderSelection();
+}
+bulkContactsBody.addEventListener("change", (event) => {
+  setSelected(event.target.value, event.target.checked);
+  renderSelection();
+});
+bulkSelectAll.addEventListener("change", () => {
+  for (const box of rowCheckboxes()) setSelected(box.value, bulkSelectAll.checked);
+  renderSelection();
+});
 
 let bulkContacts = [];
 let bulkCurrentPage = 1;
@@ -143,14 +195,21 @@ function renderBulkContacts() {
     const row = document.createElement("tr");
     row.className = "empty";
     const cell = document.createElement("td");
-    cell.colSpan = 3;
+    cell.colSpan = 4;
     cell.textContent = t("crm.bulk.empty");
     row.append(cell);
     bulkContactsBody.append(row);
+    renderSelection();
     return;
   }
   for (const contact of bulkContacts) {
     const row = document.createElement("tr");
+    const pick = document.createElement("td");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = contact.conversation_id;
+    box.setAttribute("aria-label", contact.contact_name);
+    pick.append(box);
     const name = document.createElement("td");
     name.className = "contact-name";
     name.textContent = contact.contact_name;
@@ -162,9 +221,10 @@ function renderBulkContacts() {
     lastMessage.textContent = contact.last_message_at
       ? new Date(contact.last_message_at).toLocaleDateString(BananaI18n.get() === "en" ? "en-GB" : "vi-VN")
       : "—";
-    row.append(name, id, lastMessage);
+    row.append(pick, name, id, lastMessage);
     bulkContactsBody.append(row);
   }
+  renderSelection();
 }
 
 function renderPreview() {
@@ -186,6 +246,8 @@ function renderPreview() {
 // Removes one sent contact from the in-memory list and redraws, rather than touching the <tr> directly: a later
 // renderBulkContacts() call (page change, language switch) would otherwise resurrect a row removed straight from the DOM.
 function removeContactRow(conversationId) {
+  bulkSelected.delete(conversationId);
+  renderSelection();
   const index = bulkContacts.findIndex((contact) => contact.conversation_id === conversationId);
   if (index === -1) return;
   bulkContacts.splice(index, 1);
@@ -264,12 +326,14 @@ async function markSentWithRetry(settings, conversationId) {
   }
 }
 
-async function run({ text, image, recipientCount, messagesPerContact, delaySeconds, accountName }) {
+// contacts: the ticked ones; without any, the first recipientCount unsent contacts are used.
+async function run({ text, image, contacts = [], recipientCount, messagesPerContact, delaySeconds, accountName }) {
   if (running) return;
   running = true;
   stopRequested = false;
   runWarningShown = false;
   bulkSendButton.disabled = bulkLoadButton.disabled = true;
+  renderSelection();
   bulkStopButton.hidden = false;
   bulkStopButton.disabled = false;
   const failures = [];
@@ -289,7 +353,7 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
   let sentButUnmarked = null;
   try {
     const settings = await bulkSettings(accountName);
-    const queue = await fetchBatch(settings, recipientCount);
+    const queue = contacts.length ? contacts : await fetchBatch(settings, recipientCount);
     let sent = 0;
     for (const [index, contact] of queue.entries()) {
       if (stopRequested) break;
@@ -299,7 +363,7 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
       try {
         let result;
         try {
-          tab = await chrome.tabs.create({ url: contact.conversation_url, active: true });
+          tab = await openSendTab(contact.conversation_url);
           await BananaMessengerDashboard.waitForMessengerTab(tab.id);
           // tab (from tabs.create) is a snapshot from before navigation; its .url is still blank at this point,
           // which makes ensureScanner's site check fail every time. Re-fetch the live tab for its real .url.
@@ -328,7 +392,7 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
           }
         }
       } finally {
-        if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
+        if (tab) await closeSendTab(tab);
       }
       // Skipped contacts wait too: opening tabs back-to-back is what the delay exists to prevent.
       if (stopRequested || index === queue.length - 1) break;
@@ -346,6 +410,7 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
   } finally {
     running = false;
     bulkSendButton.disabled = bulkLoadButton.disabled = false;
+    renderSelection();
     bulkStopButton.hidden = true;
     // Resyncs the list/pager/counts with the server (removeContactRow only tracks what this run itself sent;
     // this also re-grounds bulkTotalUnsent if something else changed it server-side meanwhile).
@@ -387,6 +452,7 @@ bulkSendButton.addEventListener("click", async () => {
     text,
     image,
     accountName,
+    contacts: selectedContacts(),
     recipientCount: Math.max(1, Math.floor(Number(bulkRecipientCount.value)) || 1),
     messagesPerContact: Math.max(1, Number(bulkMessagesPerContact.value) || 1),
     // 10s is the stated floor (also the #bulk-delay-seconds min="10" HTML hint): clamp here too, since a typed
@@ -413,7 +479,7 @@ bulkSingleSendButton.addEventListener("click", async () => {
   bulkSingleStatus(t("crm.bulk.singleSending"));
   let tab = null;
   try {
-    tab = await chrome.tabs.create({ url: bulkSingleLinkInput.value.trim(), active: true });
+    tab = await openSendTab(bulkSingleLinkInput.value.trim());
     await BananaMessengerDashboard.waitForMessengerTab(tab.id);
     await BananaMessengerDashboard.ensureScanner(await chrome.tabs.get(tab.id));
     const result = await sendAllRepeats(tab.id, text, image, conversationId, accountName, 1);
@@ -422,7 +488,7 @@ bulkSingleSendButton.addEventListener("click", async () => {
   } catch (error) {
     bulkSingleStatus(t("crm.bulk.singleFailed", { error: errorMessage(error) }), "error");
   } finally {
-    if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
+    if (tab) await closeSendTab(tab);
     bulkSingleSendButton.disabled = false;
   }
 });
@@ -432,4 +498,4 @@ BananaI18n.onChange(() => renderBulkContacts());
 renderBulkContacts();
 Promise.all([loadBulkListUrl(), loadBulkAccountName()]).then(() => loadBulkContacts(1));
 
-globalThis.BananaBulkSend = { renderPreview, loadContacts: loadBulkContacts, run, stop };
+globalThis.BananaBulkSend = { renderPreview, loadContacts: loadBulkContacts, run, stop, selectedContacts };

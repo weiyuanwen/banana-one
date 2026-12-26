@@ -103,6 +103,9 @@ th:last-child { width: 13%; }
 
 .bulk-grid { display: grid; grid-template-columns: 2fr 1.2fr 1fr; gap: 18px; align-items: start; }
 .bulk-list .pager { margin-top: 10px; }
+.bulk-list th:nth-child(n) { width: auto; }
+.bulk-list th:first-child { width: 38px; }
+.bulk-list input[type="checkbox"] { width: 16px; height: 16px; margin: 0; display: block; accent-color: var(--banana-border); cursor: pointer; }
 .bulk-preview { border: 1px solid var(--line); padding: 14px; min-height: 220px; }
 .bulk-preview h3 { margin: 0 0 10px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 #bulk-preview-text { margin: 0 0 12px; font-size: 13px; white-space: pre-wrap; min-height: 24px; }

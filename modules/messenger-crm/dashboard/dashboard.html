@@ -63,10 +63,11 @@
       <div class="bulk-grid">
         <div class="bulk-list">
           <p class="hint"><span id="bulk-contact-count">0</span> <span data-i18n="crm.bulk.unsentCount">khách chưa gửi tin nhắn</span></p>
+          <p class="hint" id="bulk-selected-info" role="status"></p>
           <div class="table-wrap">
             <table>
-              <thead><tr><th data-i18n="crm.col.contact">Khách Messenger</th><th>Messenger ID</th><th data-i18n="crm.col.lastMessage" data-i18n-title="crm.col.lastMessageHint">Tin nhắn cuối</th></tr></thead>
-              <tbody id="bulk-contacts-body"><tr class="empty"><td colspan="3" data-i18n="crm.loading">Đang tải danh sách từ CRM…</td></tr></tbody>
+              <thead><tr><th><input type="checkbox" id="bulk-select-all" data-i18n-aria-label="crm.bulk.selectAll" aria-label="Chọn cả trang này"></th><th data-i18n="crm.col.contact">Khách Messenger</th><th>Messenger ID</th><th data-i18n="crm.col.lastMessage" data-i18n-title="crm.col.lastMessageHint">Tin nhắn cuối</th></tr></thead>
+              <tbody id="bulk-contacts-body"><tr class="empty"><td colspan="4" data-i18n="crm.loading">Đang tải danh sách từ CRM…</td></tr></tbody>
             </table>
           </div>
           <nav class="pager" id="bulk-pager" data-i18n-aria-label="crm.pagination" aria-label="Phân trang" hidden>

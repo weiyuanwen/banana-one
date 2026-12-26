@@ -182,6 +182,10 @@ function waitForMessengerTab(tabId) {
       }
     }
     chrome.tabs.onUpdated.addListener(listener);
+    // A fast page can be complete before the listener exists. A tab still on its blank start page does not count.
+    chrome.tabs.get(tabId).then((tab) => {
+      if (tab.status === "complete" && tab.url?.startsWith("https:")) listener(tabId, { status: "complete" });
+    }, () => {});
   });
 }
 
