@@ -13,7 +13,9 @@ const progress = document.querySelector("#scan-progress");
 const progressText = document.querySelector("#progress-text");
 const contactCount = document.querySelector("#contact-count");
 const contactsBody = document.querySelector("#contacts-body");
-const tabButtons = [document.querySelector("#scan-tab"), document.querySelector("#settings-tab")];
+const tabNames = ["scan", "settings", "bulk"];
+const tabButtons = tabNames.map((name) => document.querySelector(`#${name}-tab`));
+const tabPanels = tabNames.map((name) => document.querySelector(`#${name}-panel`));
 const pager = document.querySelector("#pager");
 const pageInfo = document.querySelector("#page-info");
 const prevButton = document.querySelector("#prev-page");
@@ -40,13 +42,12 @@ function status(message, kind) {
 }
 
 function showTab(name) {
-  const scan = name === "scan";
-  document.querySelector("#scan-panel").hidden = !scan;
-  document.querySelector("#settings-panel").hidden = scan;
-  tabButtons[0].classList.toggle("active", scan);
-  tabButtons[1].classList.toggle("active", !scan);
-  tabButtons[0].setAttribute("aria-selected", String(scan));
-  tabButtons[1].setAttribute("aria-selected", String(!scan));
+  tabNames.forEach((tabName, i) => {
+    const active = tabName === name;
+    tabPanels[i].hidden = !active;
+    tabButtons[i].classList.toggle("active", active);
+    tabButtons[i].setAttribute("aria-selected", String(active));
+  });
 }
 
 function errorMessage(error) {
@@ -279,6 +280,9 @@ BananaI18n.onChange(() => {
   renderContacts();
   status("");
 });
+
+// Shared with bulk-send.js (Task 4's send loop) instead of it duplicating these.
+globalThis.BananaMessengerDashboard = { ensureScanner, waitForMessengerTab };
 
 (async () => {
   const settings = await BananaMessengerSettings.get();

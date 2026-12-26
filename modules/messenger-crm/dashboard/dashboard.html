@@ -27,6 +27,7 @@
     <nav class="tabs" role="tablist" data-i18n-aria-label="crm.sections" aria-label="Các mục">
       <button class="tab active" id="scan-tab" role="tab" aria-selected="true" aria-controls="scan-panel" data-i18n="crm.tabList">Danh sách Messenger</button>
       <button class="tab" id="settings-tab" role="tab" aria-selected="false" aria-controls="settings-panel" data-i18n="crm.tabSettings">Cài đặt kết nối</button>
+      <button class="tab" id="bulk-tab" role="tab" aria-selected="false" aria-controls="bulk-panel" data-i18n="crm.tabBulk">Gửi tin nhắn</button>
     </nav>
     <section class="panel" id="scan-panel" role="tabpanel" aria-labelledby="scan-tab">
       <div class="scan-controls">
@@ -58,6 +59,39 @@
         <p class="hint" data-i18n="crm.tokenHint"></p>
       </div>
     </section>
+    <section class="panel" id="bulk-panel" role="tabpanel" aria-labelledby="bulk-tab" hidden>
+      <div class="bulk-grid">
+        <div class="bulk-list">
+          <p class="hint"><span id="bulk-contact-count">0</span> <span data-i18n="crm.bulk.unsentCount">khách chưa gửi tin nhắn</span></p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-i18n="crm.col.contact">Khách Messenger</th><th>Messenger ID</th><th data-i18n="crm.col.lastMessage" data-i18n-title="crm.col.lastMessageHint">Tin nhắn cuối</th></tr></thead>
+              <tbody id="bulk-contacts-body"><tr class="empty"><td colspan="3" data-i18n="crm.loading">Đang tải danh sách từ CRM…</td></tr></tbody>
+            </table>
+          </div>
+          <nav class="pager" id="bulk-pager" data-i18n-aria-label="crm.pagination" aria-label="Phân trang" hidden>
+            <button class="button secondary" id="bulk-prev-page" data-i18n="crm.prev">‹ Trang trước</button>
+            <span class="page-info"></span>
+            <button class="button secondary" id="bulk-next-page" data-i18n="crm.next">Trang sau ›</button>
+          </nav>
+        </div>
+        <div class="bulk-preview">
+          <h3 data-i18n="crm.bulk.previewHeading">Xem trước</h3>
+          <p id="bulk-preview-text"></p>
+          <img id="bulk-preview-image" hidden alt="">
+        </div>
+        <div class="bulk-config">
+          <label class="field"><span data-i18n="crm.bulk.messageLabel">Nội dung tin nhắn</span><textarea id="bulk-message-text" rows="6" data-i18n-placeholder="crm.bulk.messagePlaceholder"></textarea></label>
+          <label class="field"><span data-i18n="crm.bulk.imageLabel">Ảnh đính kèm (tuỳ chọn)</span><input type="file" id="bulk-message-image" accept="image/*"></label>
+          <div class="bulk-stat"><span data-i18n="crm.bulk.recipients">Số người nhận</span><strong id="bulk-recipient-count">0</strong></div>
+          <label class="field"><span data-i18n="crm.bulk.perContact">Số tin nhắn mỗi khách</span><input type="number" id="bulk-messages-per-contact" min="1" value="1"></label>
+          <label class="field"><span data-i18n="crm.bulk.delay">Khoảng nghỉ giữa các tin (giây)</span><input type="number" id="bulk-delay-seconds" min="10" value="10"></label>
+          <button class="button primary" id="bulk-send-button"><span class="spark">✳</span> <span data-i18n="crm.bulk.send">Gửi hàng loạt</span></button>
+          <button class="button secondary" id="bulk-stop-button" data-i18n="crm.bulk.stop" hidden>■ Dừng gửi</button>
+          <div class="status" id="bulk-status" role="status" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
     <footer>Banana One <span>•</span> <span data-i18n="crm.footer"></span></footer>
   </main>
   <script src="../../../core/i18n.js"></script>
@@ -67,5 +101,6 @@
   <script src="../services/crm-api.js"></script>
   <script src="../i18n.js"></script>
   <script src="dashboard.js"></script>
+  <script src="bulk-send.js"></script>
 </body>
 </html>

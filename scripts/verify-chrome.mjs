@@ -348,6 +348,48 @@ try {
     throw Error('Messenger text-only send unexpectedly touched the attach signal: ' + JSON.stringify({ textOnly, titleAfterTextOnly }));
   }
   console.log('Messenger: image attached to the composer before sending; text-only send leaves the attach signal untouched');
+
+  // Bulk-send tab (Task 3): its own listUnsent-backed list, a live text+image preview. bulk-send.js loads the
+  // list as soon as the dashboard page parses it (well before the mark-sent call above), so both fixture
+  // contacts are still unsent there.
+  const bulkTab = await evaluate(dashboard, `(() => {
+    document.querySelector('#bulk-tab').click();
+    return { bulkHidden: document.querySelector('#bulk-panel').hidden, scanHidden: document.querySelector('#scan-panel').hidden };
+  })()`);
+  const bulkList = await evaluate(dashboard, `({ rows: document.querySelectorAll('#bulk-contacts-body tr:not(.empty)').length, pagerHidden: document.querySelector('#bulk-pager').hidden })`);
+  if (bulkTab.bulkHidden || !bulkTab.scanHidden || bulkList.rows !== 2 || !bulkList.pagerHidden) {
+    throw Error('Bulk tab list failed: ' + JSON.stringify({ bulkTab, bulkList }));
+  }
+  console.log('Bulk tab: list loaded via listUnsent, pager hidden for 2 rows');
+
+  await evaluate(dashboard, `(() => {
+    const input = document.querySelector('#bulk-message-text');
+    input.value = 'Xin chào';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  let previewText;
+  for (let tries = 0; tries < 10; tries++) {
+    previewText = await evaluate(dashboard, `document.querySelector('#bulk-preview-text').textContent`);
+    if (previewText === 'Xin chào') break;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  if (previewText !== 'Xin chào') throw Error('Bulk live text preview failed: ' + previewText);
+  console.log('Bulk tab: live text preview tracks the message as it is typed');
+
+  const bulkImagePath = join(profile, 'bulk-fixture.png');
+  writeFileSync(bulkImagePath, Buffer.from(pngBase64, 'base64'));
+  const { root: bulkRoot } = await call('DOM.getDocument', {}, dashboard);
+  const { nodeId: bulkImageNodeId } = await call('DOM.querySelector', { nodeId: bulkRoot.nodeId, selector: '#bulk-message-image' }, dashboard);
+  await call('DOM.setFileInputFiles', { files: [bulkImagePath], nodeId: bulkImageNodeId }, dashboard);
+  await evaluate(dashboard, `document.querySelector('#bulk-message-image').dispatchEvent(new Event('change', { bubbles: true }))`);
+  let bulkImagePreview;
+  for (let tries = 0; tries < 10; tries++) {
+    bulkImagePreview = await evaluate(dashboard, `({ hidden: document.querySelector('#bulk-preview-image').hidden, src: document.querySelector('#bulk-preview-image').src })`);
+    if (bulkImagePreview.hidden === false && bulkImagePreview.src.startsWith('data:image/png')) break;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  if (bulkImagePreview.hidden !== false || !bulkImagePreview.src.startsWith('data:image/png')) throw Error('Bulk live image preview failed: ' + JSON.stringify(bulkImagePreview));
+  console.log('Bulk tab: live image preview updates after attaching a file');
 } finally {
   socket?.close();
   browser.kill();
