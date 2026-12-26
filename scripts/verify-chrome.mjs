@@ -779,6 +779,17 @@ try {
   const stored = await evaluate(popup, `chrome.storage.local.get('banana.messenger.bulkListUrl')`);
   if (stored['banana.messenger.bulkListUrl'] !== crmApi + '/custom/people?group=vip') throw Error('List API link not saved: ' + JSON.stringify(stored));
   const bulkStatusText = () => evaluate(dashboard, `document.querySelector('#bulk-status').textContent`);
+  // The load button fetches the typed link on demand and says how many contacts came back.
+  const clickLoad = () => evaluate(dashboard, `(document.querySelector('#bulk-load-button').click(), document.querySelector('#bulk-load-button').disabled)`);
+  sentIds.clear();
+  const beforeLoad = crmRequests.length;
+  const disabledWhileLoading = await clickLoad();
+  const loadedText = await pollUntil(bulkStatusText, (text) => text.includes('Đã tải'), 20);
+  const loaded = await evaluate(dashboard, `({ rows: document.querySelectorAll('#bulk-contacts-body tr:not(.empty)').length, count: document.querySelector('#bulk-contact-count').textContent, disabled: document.querySelector('#bulk-load-button').disabled })`);
+  if (!disabledWhileLoading || loaded.disabled || !loaded.rows || !loadedText.includes('Đã tải ' + loaded.count + ' khách') || !crmRequests.slice(beforeLoad).every(isCustom) || crmRequests.length === beforeLoad) {
+    throw Error('Load list button failed: ' + JSON.stringify({ disabledWhileLoading, loadedText, loaded }));
+  }
+  console.log('Bulk tab: the load button fetches the list from the typed link and reports the count');
   await setListUrl('not a link');
   if (!await pollUntil(bulkStatusText, (text) => text.includes('Link API không hợp lệ'), 20).then((text) => text.includes('Link API không hợp lệ'))) throw Error('Invalid list API link not reported');
   const sentBeforeEmpty = crmRequests.length;

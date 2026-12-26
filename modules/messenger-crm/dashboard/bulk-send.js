@@ -50,6 +50,15 @@ bulkListUrlInput.addEventListener("change", () => {
   chrome.storage.local.set({ [BULK_LIST_URL_KEY]: bulkListUrlInput.value.trim() });
   if (!running) loadBulkContacts(1);
 });
+const bulkLoadButton = document.querySelector("#bulk-load-button");
+bulkLoadButton.addEventListener("click", async () => {
+  bulkLoadButton.disabled = true;
+  if (!runWarningShown) bulkStatus(t("crm.loading"));
+  const loaded = await loadBulkContacts(1);
+  // A run started meanwhile owns the status box, and a double-send warning must stay on screen.
+  if (loaded && !running && !runWarningShown) bulkStatus(t("crm.bulk.listLoaded", { count: bulkTotalUnsent }), "success");
+  bulkLoadButton.disabled = running;
+});
 
 // Accepts the real facebook.com URL and the test fixture's host:port form; requires a numeric conversation id.
 function extractConversationId(url) {
@@ -94,6 +103,7 @@ async function loadBulkContacts(page) {
     bulkContactCount.textContent = String(bulkTotalUnsent);
     renderBulkContacts();
     if (listErrorShown) bulkStatus("");
+    return true;
   } catch (error) {
     if (!runWarningShown) {
       bulkStatus(errorMessage(error), "error");
@@ -240,7 +250,7 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
   running = true;
   stopRequested = false;
   runWarningShown = false;
-  bulkSendButton.disabled = true;
+  bulkSendButton.disabled = bulkLoadButton.disabled = true;
   bulkStopButton.hidden = false;
   bulkStopButton.disabled = false;
   const failures = [];
@@ -316,7 +326,7 @@ async function run({ text, image, recipientCount, messagesPerContact, delaySecon
       : t("crm.bulk.halted", { error: errorMessage(error) }), "error");
   } finally {
     running = false;
-    bulkSendButton.disabled = false;
+    bulkSendButton.disabled = bulkLoadButton.disabled = false;
     bulkStopButton.hidden = true;
     // Resyncs the list/pager/counts with the server (removeContactRow only tracks what this run itself sent;
     // this also re-grounds bulkTotalUnsent if something else changed it server-side meanwhile).
