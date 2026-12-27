@@ -97,6 +97,7 @@
   const IDLE_WAIT_MS = 1500;
   const FULL_IDLE_ROUNDS = 200;
   const AUTO_IDLE_ROUNDS = 12;
+  const STARTUP_IDLE_ROUNDS = 80; // 2 minutes, for the bigger automatic scan when Chrome starts
   // IDs already saved by an unfinished full scan, so the next full scan skips them instead of re-sending thousands.
   // Cleared when a full scan reaches the end of the list.
   const PROGRESS_KEY = "banana.messenger.scanProgress";
@@ -105,6 +106,9 @@
 
   // maxContacts limits a scan to the newest conversations (used by the automatic scan); 0 scans the whole inbox.
   async function scan(accountName, maxContacts = 0) {
+    stopRequested = false;
+    // An automatic scan starts as soon as the page loads, which can be before Messenger has drawn the list.
+    if (maxContacts) await poll(() => stopRequested || findConversationGrid(), 30000);
     if (!accountName || !accountMatches(accountName)) return { ok: false, error: "account-mismatch" };
     const grid = findConversationGrid();
     if (!grid) return { ok: false, error: "conversation-list-not-found" };
@@ -113,10 +117,10 @@
     const saved = new Set();
     const totals = { created: 0, updated: 0 };
     const full = !maxContacts;
+    const idleLimit = full ? FULL_IDLE_ROUNDS : maxContacts > BATCH_SIZE ? STARTUP_IDLE_ROUNDS : AUTO_IDLE_ROUNDS;
     const stored = full ? (await chrome.storage.local.get(PROGRESS_KEY))[PROGRESS_KEY] : null;
     const known = new Set(stored?.account === accountName ? stored.ids : []);
     let skipped = 0;
-    stopRequested = false;
 
     // Save every BATCH_SIZE new conversations through the background worker (the page's CORS blocks direct API calls),
     // so an interrupted scan keeps what it already found.
@@ -184,7 +188,7 @@
           idleRounds = contacts.size > lastCount || scroller.scrollHeight > lastHeight ? 0 : idleRounds + 1;
           lastCount = contacts.size;
           lastHeight = Math.max(lastHeight, scroller.scrollHeight);
-          if (idleRounds >= (full ? FULL_IDLE_ROUNDS : AUTO_IDLE_ROUNDS)) break;
+          if (idleRounds >= idleLimit) break;
           if (idleRounds % 3 === 2) {
             // Nudge: hidden rows can collapse the list so it no longer scrolls and Messenger never asks for more.
             // Show them again, scroll up a bit and back down so its loader fires; they get re-hidden after the next batch.

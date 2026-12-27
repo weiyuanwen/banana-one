@@ -1,5 +1,10 @@
 (() => {
+  const MESSENGER_URL = "https://www.facebook.com/messages/";
+  const AUTO_CONTACTS = 100;
+  const STARTUP_CONTACTS = 250;
   const autoScans = new Map();
+  // Set when Chrome starts with "open on startup" on: the first automatic scan that finishes covers more contacts.
+  let startupScan = false;
 
   function isMessengerUrl(value) {
     try {
@@ -40,7 +45,7 @@
     return { ok: injection?.result === true };
   });
 
-  // Quietly saves the newest 100 conversations whenever Messenger loads, once settings exist and facebook.com is authorised.
+  // Quietly saves the newest conversations whenever Messenger loads, once settings exist and facebook.com is authorised.
   async function autoScan(tabId, tabUrl) {
     if (!isMessengerUrl(tabUrl) || autoScans.get(tabId) === tabUrl) return;
     autoScans.set(tabId, tabUrl);
@@ -51,7 +56,9 @@
       // Scanning scrolls the chat list: leave the tabs that bulk-send.js opened to send a message alone.
       const sendTab = "banana.messenger.sendTab." + tabId;
       if ((await chrome.storage.session.get(sendTab))[sendTab]) return;
-      const result = await chrome.tabs.sendMessage(tabId, { type: "SCAN_MESSENGER", accountName: settings.accountName, maxContacts: 100, auto: true });
+      const result = await chrome.tabs.sendMessage(tabId, { type: "SCAN_MESSENGER", accountName: settings.accountName,
+        maxContacts: startupScan ? STARTUP_CONTACTS : AUTO_CONTACTS, auto: true });
+      if (result?.ok) startupScan = false;
       if (result?.saved) chrome.runtime.sendMessage({ type: "MESSENGER_AUTO_SYNC_COMPLETE", saved: result.saved }).catch(() => {});
     } catch {
       // Keep background scanning quiet; the dashboard offers a visible manual scan.
@@ -62,8 +69,19 @@
     if (changeInfo.status === "complete" && isMessengerUrl(tab.url)) void autoScan(tabId, tab.url);
   });
   chrome.tabs.onRemoved.addListener((tabId) => autoScans.delete(tabId));
-  chrome.runtime.onStartup.addListener(async () => {
-    const tabs = await chrome.tabs.query({ url: "https://www.facebook.com/messages/*" }).catch(() => []);
-    for (const tab of tabs) if (tab.id && tab.url) void autoScan(tab.id, tab.url);
-  });
+  async function onStartup() {
+    startupScan = await BananaMessengerSettings.opensOnStartup() && BananaMessengerSettings.isComplete(await BananaMessengerSettings.get())
+      && await BananaSites.contains(BananaSites.siteForUrl(MESSENGER_URL));
+    // Give Chrome time to restore the last session's tabs, so Messenger is not opened twice.
+    if (startupScan) await new Promise((resolve) => setTimeout(resolve, 3000));
+    const tabs = await chrome.tabs.query({ url: MESSENGER_URL + "*" });
+    if (startupScan) {
+      // On screen, because Messenger loads no more of the list in a hidden tab.
+      if (tabs.length) await chrome.tabs.update(tabs[0].id, { active: true });
+      else await chrome.tabs.create({ url: MESSENGER_URL, active: true });
+    }
+    // Tabs still loading, or restored but not loaded yet, are scanned by onUpdated once they complete.
+    for (const tab of tabs) if (tab.status === "complete") void autoScan(tab.id, tab.url);
+  }
+  chrome.runtime.onStartup.addListener(() => void onStartup().catch(() => {}));
 })();

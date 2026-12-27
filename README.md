@@ -33,7 +33,7 @@ The **Messenger CRM** item in the popup menu opens a dashboard that scans the Me
 2. Open **Messenger CRM** → **Cài đặt kết nối**, and enter the API base URL (for example `https://api.example.vn/api`), the token, and the profile name shown on Messenger.
 3. Choose **Quét và đồng bộ**. Every 100 contacts are saved as the scan goes; **Dừng quét** stops and keeps what was saved.
 
-After the first scan, the newest 100 conversations sync automatically whenever Messenger loads. The backend must implement `POST /messenger/contacts/sync` and `GET /messenger/contacts` with bearer-token auth, and allow CORS from `chrome-extension://` origins (the extension does not request host access to the API).
+After the first scan, the newest 100 conversations sync automatically whenever Messenger loads. With **Tự mở Messenger…** turned on in the connection settings (off by default), Chrome opens Messenger each time it starts and syncs the newest 250. The backend must implement `POST /messenger/contacts/sync` and `GET /messenger/contacts` with bearer-token auth, and allow CORS from `chrome-extension://` origins (the extension does not request host access to the API).
 
 Basic and FB Ads share a limit of 30 successful Apply actions. The count starts with the first save in this version and is stored locally in Chrome. Removing an edit or resetting a campaign does not reset the count. After the limit is reached, new edits are blocked and the extension displays an error. Existing saved edits can still be removed.
 

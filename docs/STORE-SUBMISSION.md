@@ -14,7 +14,7 @@ Banana One gives businesses that sell and advertise on Facebook and Zalo three t
 
 - Edit page text: select text on a Facebook or Zalo page you authorize, replace it, and keep the replacement after reload.
 - FB Ads: inspect and locally adjust the display of visible Meta Ads Manager campaign fields. Changes are visible in your browser only and do not modify Meta data, budgets or campaigns.
-- Messenger CRM: scan your Messenger conversation list and save each contact's name, conversation link and approximate last-message date to your own CRM backend. Then write a message, with an optional image, and send it to the contacts you choose, one at a time with a pause between them. You confirm the recipients and the content before anything is sent, and can stop at any time. Your existing conversations are never read.
+- Messenger CRM: scan your Messenger conversation list and save each contact's name, conversation link and approximate last-message date to your own CRM backend. You can choose to have Messenger open and the newest contacts scanned when Chrome starts (off by default). Then write a message, with an optional image, and send it to the contacts you choose, one at a time with a pause between them. You confirm the recipients and the content before anything is sent, and can stop at any time. Your existing conversations are never read.
 
 Website access is requested individually for Facebook and Zalo, and can be revoked in Chrome's extension settings.
 

@@ -1,6 +1,6 @@
 # Banana One Privacy Policy
 
-Effective December 26, 2026
+Effective December 27, 2026
 
 Banana One is a set of sales and advertising tools for businesses on Facebook and Zalo. It lets you replace text displayed on Facebook and Zalo pages in your own browser, adjust the local display of visible campaign fields in Meta Ads Manager, save the list of people who messaged your Facebook Page or profile to a CRM backend that you configure, and send a message you write to contacts you choose from that list.
 
@@ -16,7 +16,7 @@ The extension stores authorized website origins, page URLs (including query stri
 
 ## Use and sharing
 
-Text edits, campaign overrides and settings stay in your browser. Messenger CRM sends the data listed above, together with the access token and profile name, only to the backend address you enter in its settings, which is normally your own business's CRM, and only when you run a scan or a bulk send, or after your first scan when Messenger opens. Banana One's developer does not receive this data. The extension does not use analytics, does not sell user data, and does not use browsing data for advertising. Its use of data is limited to the features described above.
+Text edits, campaign overrides and settings stay in your browser. Messenger CRM sends the data listed above, together with the access token and profile name, only to the backend address you enter in its settings, which is normally your own business's CRM, and only when you run a scan or a bulk send, or after your first scan when Messenger opens. If you turn on the option to open Messenger when Chrome starts (off by default), the extension opens Messenger by itself at that moment and sends the same contact data for the newest 250 conversations. Banana One's developer does not receive this data. The extension does not use analytics, does not sell user data, and does not use browsing data for advertising. Its use of data is limited to the features described above.
 
 ## Control and deletion
 

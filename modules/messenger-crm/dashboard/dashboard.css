@@ -169,5 +169,7 @@ th:last-child { width: 13%; }
 .settings-card > .field { margin-bottom: 14px; }
 .settings-card .button { margin-top: 5px; }
 .settings-card .hint { margin-top: 12px; max-width: 600px; }
+.check-field { display: flex; align-items: center; gap: 9px; margin-top: 22px; font-size: 13px; font-weight: 650; cursor: pointer; }
+.check-field input { width: 16px; height: 16px; margin: 0; accent-color: var(--banana-border); cursor: pointer; }
 footer { padding: 18px 2px; color: var(--muted); font-size: 10px; }
 footer span { padding: 0 5px; }

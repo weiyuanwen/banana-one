@@ -119,6 +119,8 @@ BananaI18n.add({
     "crm.token": "API token",
     "crm.tokenPlaceholder": "Nhập token do quản trị backend cấp",
     "crm.save": "Lưu cấu hình",
+    "crm.openOnStartup": "Tự mở Messenger và quét 250 khách mới nhất khi mở Chrome",
+    "crm.openOnStartupHint": "Lưu ngay khi bấm. Cần đăng nhập Facebook đúng tên profile đã nhập, và để tab Messenger hiển thị trong lúc quét. Muốn quét toàn bộ, bấm Quét và đồng bộ.",
     "crm.tokenHint": "Token được lưu trong Chrome Storage cục bộ của profile này. Backend cần cấu hình cùng token trong biến MESSENGER_SYNC_TOKEN và cho phép CORS từ origin chrome-extension://.",
     "crm.footer": "Sau lần quét đầu tiên, extension tự đồng bộ 100 hội thoại mới nhất mỗi khi Messenger mở.",
 
@@ -289,6 +291,8 @@ BananaI18n.add({
     "crm.token": "API token",
     "crm.tokenPlaceholder": "Enter the token from your backend admin",
     "crm.save": "Save settings",
+    "crm.openOnStartup": "Open Messenger and scan the newest 250 contacts when Chrome starts",
+    "crm.openOnStartupHint": "Saved as soon as you change it. Facebook must be signed in to the profile name you entered, and the Messenger tab must stay visible during the scan. To scan everything, use Scan and sync.",
     "crm.tokenHint": "The token is stored in this Chrome profile's local storage. The backend needs the same token in MESSENGER_SYNC_TOKEN and must allow CORS from chrome-extension:// origins.",
     "crm.footer": "After the first scan, the newest 100 conversations sync automatically whenever Messenger opens.",
 

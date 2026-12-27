@@ -142,6 +142,17 @@ function buildMessengerPage({ pasteImage = true, failSecondSend = false, compose
     + (composerDelayMs ? `<div id="late"></div><script>setTimeout(() => { document.querySelector('#late').innerHTML = ${JSON.stringify(composer)}; }, ${composerDelayMs});</script>` : composer) + lexicalSetup;
 }
 let messengerPage = buildMessengerPage();
+// A big inbox: the list renders 2.5 s after load and gets 50 more rows (400 at most) each time it is scrolled to the end.
+const bigInboxPage = `<!doctype html><meta charset="utf-8"><script type="application/json">{"r":["CurrentUserInitialData",[],{"NAME":"Test Shop","USER_ID":"1"}]}</script>
+<div id="root"></div><script>setTimeout(() => {
+  document.querySelector('#root').innerHTML = '<div role="grid" aria-label="Đoạn chat"><div id="list" style="height:400px;overflow-y:auto"></div></div>';
+  const list = document.querySelector('#list');
+  let rows = 0;
+  const more = () => { for (let i = 0; i < 50 && rows < 400; i++) { rows++; list.insertAdjacentHTML('beforeend',
+    '<div role="row" style="height:40px"><a href="/messages/t/' + (9000 + rows) + '"><span dir="auto">Khách ' + rows + '</span></a></div>'); } };
+  more();
+  list.addEventListener('scroll', () => { if (list.scrollTop + list.clientHeight >= list.scrollHeight - 5) more(); });
+}, 2500);</script>`;
 let hangConversation = null;
 let composerClears = 0;
 let sendClickedAt = 0;
@@ -195,6 +206,8 @@ const scannerSource = readFileSync(scannerFile, 'utf8');
 const scanWait = ['IDLE_WAIT_MS', 'FULL_IDLE_ROUNDS'].map((name) => Number(scannerSource.match(new RegExp(`const ${name} = (\\d+);`))?.[1]));
 if (!(scanWait[0] * scanWait[1] >= 5 * 60000)) throw Error('A full scan must wait 5 minutes at the end of the list: ' + scanWait);
 writeFileSync(scannerFile, scannerSource.replace(/const FULL_IDLE_ROUNDS = \d+;/, 'const FULL_IDLE_ROUNDS = 3;'));
+const messengerBackground = join(build, 'modules/messenger-crm/background.js');
+writeFileSync(messengerBackground, readFileSync(messengerBackground, 'utf8').replaceAll('https://www.facebook.com/messages/', adsOrigin + '/messages/'));
 const manifest = JSON.parse(readFileSync(join(build, 'manifest.json'), 'utf8'));
 manifest.host_permissions = [adsOrigin + '/*'];
 writeFileSync(join(build, 'manifest.json'), JSON.stringify(manifest));
@@ -1059,6 +1072,38 @@ try {
     throw Error('Send was not delayed by the required settle time: ' + (sendClickedAt - beforeDelaySend) + 'ms');
   }
   console.log('Bulk send: Send is clicked only after a fixed settle wait following text/image entry');
+  }
+  if (part(5)) {
+  // Chrome start: with the setting on, Messenger opens by itself and the newest 250 are saved; with it off nothing opens.
+  messengerPage = bigInboxPage;
+  const messengerTabs = () => evaluate(popup, `chrome.tabs.query({}).then((tabs) => tabs.filter((tab) => tab.url?.startsWith('${adsOrigin}/messages/')).map(({ id, active }) => ({ id, active })))`);
+  await evaluate(popup, `chrome.tabs.query({}).then((tabs) => chrome.tabs.remove(tabs.filter((tab) => tab.url?.startsWith('${adsOrigin}/messages/')).map((tab) => tab.id))).then(() => true)`);
+  const startChrome = async () => {
+    await evaluate(popup, `chrome.runtime.sendMessage({ type: 'GET_EDIT_LIMIT' })`); // wakes the service worker
+    const { targetInfos } = await call('Target.getTargets');
+    const worker = targetInfos.find((item) => item.type === 'service_worker' && item.url.includes(id));
+    const { sessionId } = await call('Target.attachToTarget', { targetId: worker.targetId, flatten: true });
+    await evaluate(sessionId, '(chrome.runtime.onStartup.dispatch(), true)');
+    await call('Target.detachFromTarget', { sessionId });
+    await new Promise((done) => setTimeout(done, 5000));
+  };
+  await startChrome();
+  if ((await messengerTabs()).length) throw Error('Messenger opened at startup although the setting is off');
+  await evaluate(dashboard, `(document.querySelector('#open-on-startup').click(), true)`);
+  await new Promise((done) => setTimeout(done, 300));
+  const postsBeforeStart = crmRequests.length;
+  await startChrome();
+  const opened = await messengerTabs();
+  const savedAtStart = () => new Set(crmRequests.slice(postsBeforeStart).filter((item) => item.url.endsWith('/contacts/sync')).flatMap((item) => item.body.contacts.map((contact) => contact.conversation_id))).size;
+  let startCount = -1;
+  await pollUntil(async () => { const now = savedAtStart(); const settled = now >= 250 && now === startCount; startCount = now; return settled; }, Boolean, 25, 3000);
+  if (opened.length !== 1 || !opened[0].active || startCount < 250 || startCount > 300) throw Error('Startup scan failed: ' + JSON.stringify({ opened, startCount }));
+  await startChrome();
+  if ((await messengerTabs()).length !== 1) throw Error('A second Messenger tab was opened at startup');
+  await call('Page.reload', {}, dashboard);
+  await new Promise((done) => setTimeout(done, 800));
+  if (!await evaluate(dashboard, `document.querySelector('#open-on-startup').checked`)) throw Error('The startup setting was not remembered');
+  console.log('Chrome start: off opens nothing; on opens one Messenger tab, waits for a slow list and saves the newest', startCount);
   }
 } finally {
   socket?.close();

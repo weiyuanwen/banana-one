@@ -268,6 +268,8 @@ document.querySelector("#save-settings").addEventListener("click", async () => {
   status(t("crm.savedCheck"), "success");
   loadContacts(1);
 });
+const openOnStartup = document.querySelector("#open-on-startup");
+openOnStartup.addEventListener("change", () => BananaMessengerSettings.setOpensOnStartup(openOnStartup.checked));
 prevButton.addEventListener("click", () => loadContacts(currentPage - 1));
 nextButton.addEventListener("click", () => loadContacts(currentPage + 1));
 
@@ -296,6 +298,7 @@ globalThis.BananaMessengerDashboard = { ensureScanner, waitForMessengerTab };
   accountInput.value = settings.accountName;
   apiBaseInput.value = settings.apiBase;
   tokenInput.value = settings.token;
+  openOnStartup.checked = await BananaMessengerSettings.opensOnStartup();
   renderContacts();
   if (BananaMessengerSettings.isComplete(settings)) {
     setConnection("crm.settingsSaved");

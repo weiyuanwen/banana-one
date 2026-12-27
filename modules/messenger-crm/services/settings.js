@@ -1,5 +1,7 @@
 (() => {
   // Per-business connection settings, entered on the dashboard. The token stays in this Chrome profile only.
+  // Separate from the settings above: saved on its own the moment its checkbox changes. Off unless the user turns it on.
+  const OPEN_ON_STARTUP = "banana.messenger.openOnStartup";
   const KEYS = { accountName: "banana.messenger.accountName", apiBase: "banana.messenger.apiBase", token: "banana.messenger.apiToken" };
 
   async function get() {
@@ -21,5 +23,8 @@
 
   const isComplete = (settings) => !!(settings.accountName && settings.apiBase && settings.token);
 
-  globalThis.BananaMessengerSettings = { KEYS, get, save, isComplete };
+  const opensOnStartup = async () => (await chrome.storage.local.get(OPEN_ON_STARTUP))[OPEN_ON_STARTUP] === true;
+  const setOpensOnStartup = (on) => chrome.storage.local.set({ [OPEN_ON_STARTUP]: on });
+
+  globalThis.BananaMessengerSettings = { KEYS, get, save, isComplete, opensOnStartup, setOpensOnStartup };
 })();
