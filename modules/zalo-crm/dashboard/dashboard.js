@@ -1,0 +1,381 @@
+// Zalo CRM page: past customers from the CRM backend, one composed message, and a run that finds each phone number on
+// one Zalo Web tab (content/sender.js), saves the Zalo name and avatar, sends, and records the result.
+const ZALO_URL = "https://chat.zalo.me/";
+const PER_PAGE = 20;
+const { t } = BananaI18n;
+const $ = (id) => document.getElementById(id);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const form = $("settings-form");
+
+// Zalo has no way to message this customer: saved as blocked, and not listed again.
+const BLOCKED_ERRORS = ["zalo-not-found", "recipient-unavailable", "composer-not-found"];
+// The sending account or this browser is the problem: every other customer would fail the same way.
+const HALT_ERRORS = ["zalo-limited", "zalo-not-ready", "zalo-account-mismatch", "zalo-permission", "site-permission-required"];
+
+let settings = { accountName: "", dailyLimit: 0, delayMin: 0, delayMax: 0 }; // until loadSettings() has read the saved ones
+let customers = [];
+let page = 1;
+let lastPage = 1;
+let total = 0;
+let sentToday = 0;
+let running = false;
+let stopRequested = false;
+let reportShown = false; // a run's failure report must not be replaced by a list error
+let loadId = 0;
+const selected = new Map(); // customer_id -> customer, kept across pages
+
+function status(message, kind = "") {
+  $("bulk-status").textContent = message;
+  $("bulk-status").className = "status " + kind;
+}
+
+function errorText(error) {
+  const code = error?.message || "";
+  if (code === "not-configured") return t("zalo.notReady");
+  if (code === "site-permission-required") return t("crm.err.zalo-permission");
+  if (code === "recipient-unavailable") return t("zalo.refused");
+  if (code === "api-401") return t("crm.err.api401");
+  if (code === "api-503") return t("crm.err.api503");
+  if (code.startsWith("api-")) return t("crm.err.api");
+  const text = t("crm.err." + code);
+  return text === "crm.err." + code ? code || t("crm.err.generic") : text;
+}
+
+// ---- Settings ----
+async function loadSettings() {
+  const [zalo, crm] = [await BananaZaloSettings.get(), await BananaMessengerSettings.get()];
+  settings = { ...zalo, apiBase: crm.apiBase, token: crm.token };
+  for (const [name, value] of Object.entries(settings)) form.elements[name].value = value;
+  for (const [name, [, min, max]] of Object.entries(BananaZaloSettings.LIMITS)) Object.assign(form.elements[name], { min, max });
+  sentToday = await BananaZaloSettings.sentToday();
+  renderSend();
+}
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const values = Object.fromEntries(new FormData(form));
+  if (!/^https?:/.test(values.apiBase) || !URL.canParse(values.apiBase)) { status(t("crm.err.invalidApi"), "error"); return; }
+  // The Messenger CRM's own profile name is not this page's to change.
+  await BananaMessengerSettings.save({ ...await BananaMessengerSettings.get(), apiBase: values.apiBase, token: values.token });
+  await BananaZaloSettings.save(values);
+  await loadSettings();
+  if (await loadCustomers(1)) status(t("zalo.saved"), "success");
+});
+
+// ---- Message ----
+function readImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ url: reader.result, base64: reader.result.split(",")[1], mime: file.type });
+    reader.onerror = () => reject(new Error("image"));
+    reader.readAsDataURL(file);
+  });
+}
+async function composed() {
+  const file = $("message-image").files[0];
+  const text = $("message-text").value.trim();
+  const image = file ? await readImage(file) : null;
+  let key;
+  if (text || image) {
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([text, image?.base64 || ""])));
+    key = [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  return { text, image: image && { base64: image.base64, mime: image.mime }, key };
+}
+async function renderPreview() {
+  const file = $("message-image").files[0];
+  $("preview-text").textContent = $("message-text").value;
+  $("preview-text").hidden = !$("message-text").value.trim();
+  $("preview-empty").hidden = !!file || !$("preview-text").hidden;
+  $("image-name").textContent = file?.name || "";
+  $("remove-image").hidden = !file;
+  $("bulk-preview-image").hidden = !file;
+  if (file) $("bulk-preview-image").src = (await readImage(file).catch(() => ({ url: "" }))).url;
+}
+
+// ---- Customers ----
+async function loadCustomers(wanted) {
+  const id = ++loadId;
+  try {
+    const result = await BananaZaloApi.list(settings, { page: wanted, perPage: PER_PAGE, messageKey: (await composed()).key, weeks: $("period").value });
+    if (id !== loadId) return false; // a newer request owns the list
+    customers = result.data;
+    page = result.current_page;
+    lastPage = Math.max(1, result.last_page);
+    total = result.total;
+    renderCustomers();
+    return true;
+  } catch (error) {
+    if (id === loadId && !reportShown) status(errorText(error), "error");
+    return false;
+  }
+}
+function renderCustomers() {
+  $("customer-count").textContent = String(total);
+  $("pager").hidden = lastPage <= 1;
+  $("page-info").textContent = t("crm.page", { page, last: lastPage });
+  $("prev-page").disabled = page <= 1;
+  $("next-page").disabled = page >= lastPage;
+  $("customers").replaceChildren(...customers.map((customer) => {
+    const row = document.createElement("tr");
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", value: customer.customer_id });
+    box.setAttribute("aria-label", customer.name);
+    const cells = [box, customer.name + (customer.zalo_name ? ` (Zalo: ${customer.zalo_name})` : ""), customer.phone,
+      customer.last_delivery_date ? customer.last_delivery_date.split("-").reverse().join("/") : "—"].map((content, index) => {
+      const cell = document.createElement("td");
+      cell.className = ["", "contact-name", "id-cell", "id-cell"][index];
+      cell.append(content);
+      return cell;
+    });
+    row.append(...cells);
+    return row;
+  }));
+  if (!customers.length) {
+    const cell = Object.assign(document.createElement("td"), { colSpan: 4, textContent: t("zalo.empty") });
+    const row = Object.assign(document.createElement("tr"), { className: "empty" });
+    row.append(cell);
+    $("customers").append(row);
+  }
+  renderSend();
+}
+const boxes = () => [...$("customers").querySelectorAll("input")];
+function select(box, on) {
+  const id = Number(box.value);
+  if (on) selected.set(id, customers.find((customer) => customer.customer_id === id));
+  else selected.delete(id);
+}
+function renderSend() {
+  for (const box of boxes()) Object.assign(box, { checked: selected.has(Number(box.value)), disabled: running });
+  const ticked = boxes().filter((box) => box.checked).length;
+  Object.assign($("select-all"), { checked: ticked > 0 && ticked === boxes().length, indeterminate: ticked > 0 && ticked < boxes().length, disabled: running || !boxes().length });
+  $("selected-info").textContent = selected.size ? t("crm.bulk.selected", { count: selected.size }) : "";
+  $("clear-selection").hidden = running || !selected.size;
+  $("count-field").hidden = selected.size > 0;
+  $("target").hidden = !selected.size;
+  $("target").textContent = t("crm.bulk.targetSelected", { count: selected.size });
+  $("account-shown").textContent = settings.accountName || t("crm.bulk.noAccount");
+  $("today").textContent = t("zalo.today", { count: sentToday, limit: settings.dailyLimit });
+  $("pause-hint").textContent = t("zalo.pauseHint", { min: settings.delayMin, max: settings.delayMax });
+  $("bulk-send-button").textContent = targetCount() ? t("crm.bulk.sendCount", { count: targetCount() }) : t("crm.bulk.send");
+  $("bulk-send-button").disabled = $("load-button").disabled = $("save-settings").disabled = running;
+  $("bulk-form").hidden = running;
+  $("bulk-progress").hidden = !running;
+}
+const leftToday = () => Math.max(0, settings.dailyLimit - sentToday);
+const wantedCount = () => selected.size || Math.min(total, Math.max(1, Math.floor(Number($("recipient-count").value)) || 1));
+const targetCount = () => Math.min(wantedCount(), leftToday());
+
+// The first customers of the list, fetched in full before sending starts: the list shrinks while a run is on.
+async function fetchFirst(count, key, weeks) {
+  const found = new Map();
+  for (let next = 1; found.size < count; next++) {
+    const result = await BananaZaloApi.list(settings, { page: next, perPage: 100, messageKey: key, weeks });
+    for (const customer of result.data) found.set(customer.customer_id, customer);
+    if (next >= result.last_page) break;
+  }
+  return [...found.values()].slice(0, count);
+}
+
+// ---- The Zalo tab ----
+// Zalo Web is meant to be open once per account, so an open tab is used as it is; only a tab opened here is closed after.
+async function openZalo() {
+  const [existing] = await chrome.tabs.query({ url: ZALO_URL + "*" });
+  const tab = existing || await chrome.tabs.create({ url: ZALO_URL, active: true });
+  await chrome.tabs.update(tab.id, { active: true });
+  for (let i = 0; i < 100; i++) {
+    const now = await chrome.tabs.get(tab.id);
+    if (now.status === "complete" && now.url?.startsWith("https:")) break;
+    await wait(200);
+  }
+  return { id: tab.id, created: !existing };
+}
+async function prepareZalo(tabId) {
+  const { url } = await chrome.tabs.get(tabId);
+  if (!url?.startsWith(ZALO_URL)) throw new Error("zalo-not-ready"); // signed out: Zalo moves the tab to its login page
+  if (!await BananaSites.contains(BananaSites.siteForUrl(url))) throw new Error("zalo-permission");
+  const ping = await chrome.tabs.sendMessage(tabId, { type: "BANANA_PING" }).catch(() => null);
+  if (!ping?.ok) await chrome.scripting.executeScript({ target: { tabId }, files: BananaSites.FILES });
+}
+let sendClicked = false;
+chrome.runtime.onMessage.addListener((message) => { if (message.type === "ZALO_SEND_CLICKED") sendClicked = true; });
+
+async function retry(action) {
+  for (let tries = 1; ; tries++) {
+    try { return await action(); }
+    catch (error) { if (tries >= 3) throw error; await wait(500); }
+  }
+}
+
+// ---- The run ----
+async function run({ text, image, key, contacts, count, weeks }) {
+  if (running) return;
+  running = true;
+  stopRequested = reportShown = false;
+  $("stop-button").disabled = false;
+  renderSend();
+  const failures = [];
+  let sent = 0;
+  let queue = [];
+  let zalo = null;
+  let halted = false; // leaves the Zalo tab open for the operator to see why
+  let unmarked = null; // the customer whose message went out but is not recorded yet
+  const ownTab = await chrome.tabs.getCurrent();
+  const fail = (message) => { failures.push(message); status(message); };
+  const progress = (done) => {
+    $("progress-count").textContent = t("crm.bulk.progress", { done, total: queue.length });
+    Object.assign($("bulk-progress-bar"), { max: queue.length || 1, value: done });
+    $("bulk-progress-result").textContent = t("crm.bulk.progressResult", { sent, failed: failures.length });
+  };
+  const report = (message, kind) => {
+    reportShown = kind === "error" || failures.length > 0;
+    status(failures.length ? message + " " + t("crm.bulk.doneWithErrors", { count: failures.length, list: failures.join(" • ") }) : message, reportShown ? "error" : kind);
+  };
+  try {
+    progress(0);
+    queue = contacts.length ? contacts.filter((customer) => customer.last_sent_message_key !== key) : await fetchFirst(count, key, weeks);
+    for (const customer of contacts) if (!queue.includes(customer)) fail(t("crm.bulk.sameMessage", { name: customer.name }));
+    queue = queue.slice(0, leftToday());
+    if (!queue.length) { report(t(leftToday() ? "zalo.noneLeft" : "zalo.limitReached", { limit: settings.dailyLimit }), "error"); return; }
+    zalo = await openZalo();
+    let inARow = 0;
+    for (const [index, customer] of queue.entries()) {
+      if (stopRequested) break;
+      const { customer_id: id, name, phone } = customer;
+      progress(index);
+      status(t("zalo.sending", { name, phone }));
+      await chrome.tabs.update(zalo.id, { active: true }); // a hidden tab is throttled and cannot take a paste
+      await prepareZalo(zalo.id);
+      let result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_FIND_PHONE", phone, accountName: settings.accountName, searchMs: settings.searchSeconds * 1000 })
+        .catch(() => null) || { ok: false, error: "zalo-search-failed" };
+      if (result.ok) {
+        // Before sending: if the backend is down, stop while nothing has gone out.
+        await retry(() => BananaZaloApi.saveProfile(settings, id, { name: result.name, avatar: result.avatar, accountName: settings.accountName }));
+        if (stopRequested) break;
+        sendClicked = false;
+        result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_SEND", uid: result.uid, phone, text, image, sendMs: settings.sendSeconds * 1000 }).catch(() => null);
+        if (!result) {
+          await wait(200); // the click marker can land just after the tab's channel is gone
+          result = { ok: false, error: sendClicked ? "send-uncertain" : "send-channel-lost" };
+        }
+      }
+      const reason = result.ok ? "" : errorText(new Error(result.error));
+      if (result.ok || result.error === "send-uncertain") {
+        unmarked = customer;
+        const attempt = crypto.randomUUID();
+        await retry(() => BananaZaloApi.markSent(settings, id, attempt, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"), key));
+        unmarked = null;
+        await BananaZaloSettings.countSent();
+        sentToday = await BananaZaloSettings.sentToday();
+        sent++;
+        inARow = 0;
+        selected.delete(id);
+        if (!result.ok) fail(t("zalo.uncertain", { name }));
+      } else if (HALT_ERRORS.includes(result.error)) {
+        throw new Error(result.error);
+      } else {
+        inARow++;
+        if (!BLOCKED_ERRORS.includes(result.error)) fail(t("crm.bulk.skip", { name, error: reason }));
+        else {
+          try {
+            await BananaZaloApi.markBlocked(settings, id, reason);
+            selected.delete(id);
+            fail(t("crm.markedBlocked", { name, error: reason }));
+          } catch (error) {
+            fail(t("crm.markBlockedFailed", { name, error: reason, saveError: errorText(error) }));
+          }
+        }
+        if (inARow >= settings.stopAfter && index < queue.length - 1) { report(t("zalo.tooManyFailures", { count: inARow }), "error"); return; }
+      }
+      progress(index + 1);
+      if (stopRequested || index === queue.length - 1) break;
+      if (ownTab) await chrome.tabs.update(ownTab.id, { active: true }); // the countdown and Stop are here
+      const until = Date.now() + (settings.delayMin + Math.random() * (settings.delayMax - settings.delayMin)) * 1000;
+      for (let left; (left = until - Date.now()) > 0 && !stopRequested;) {
+        $("next").textContent = t("crm.bulk.next", { seconds: Math.ceil(left / 1000) });
+        await wait(Math.min(left, 1000));
+      }
+      $("next").textContent = "";
+    }
+    if (stopRequested) report(t("crm.bulk.stopped", { sent, total: queue.length }));
+    else report(t("crm.bulk.done", { sent, total: queue.length }), "success");
+  } catch (error) {
+    halted = true;
+    report(unmarked ? t("crm.bulk.haltedAfterSend", { name: unmarked.name, error: errorText(error) }) : t("crm.bulk.halted", { error: errorText(error) }), "error");
+  } finally {
+    running = false;
+    if (ownTab) await chrome.tabs.update(ownTab.id, { active: true }).catch(() => {});
+    if (zalo?.created && !halted) await chrome.tabs.remove(zalo.id).catch(() => {});
+    $("next").textContent = "";
+    await loadCustomers(1);
+    renderSend();
+  }
+}
+
+// ---- Wiring ----
+let confirmed = null;
+$("bulk-send-button").addEventListener("click", async () => {
+  if (running) return;
+  if (!settings.accountName || !settings.apiBase || !settings.token) {
+    status(t(settings.accountName ? "zalo.notReady" : "zalo.needAccount"), "error");
+    $("settings").open = true;
+    return;
+  }
+  let message;
+  try { message = await composed(); } catch { status(t("crm.bulk.imageError"), "error"); return; }
+  if (!message.key) { status(t("crm.sendEmpty"), "error"); $("message-text").focus(); return; }
+  reportShown = false;
+  sentToday = await BananaZaloSettings.sentToday();
+  if (!leftToday()) { status(t("zalo.limitReached", { limit: settings.dailyLimit }), "error"); renderSend(); return; }
+  // Who can get this message depends on what was just typed: count from a fresh list.
+  if (!selected.size && !await loadCustomers(1)) return;
+  const count = targetCount();
+  if (!count) { status(t("zalo.empty"), "error"); return; }
+  status("");
+  const seconds = count * (settings.sendSeconds + 6) + (count - 1) * (settings.delayMin + settings.delayMax) / 2;
+  const rows = [
+    ["crm.bulk.confirmTo", t(selected.size ? "crm.bulk.targetSelected" : "crm.bulk.targetFirst", { count })],
+    ["zalo.confirmFrom", settings.accountName],
+    ["crm.bulk.messageLabel", [message.text, message.image && t("crm.bulk.withImage")].filter(Boolean).join("\n")],
+    ["crm.bulk.confirmTime", t("crm.bulk.minutes", { count: Math.max(1, Math.round(seconds / 60)) })]
+  ];
+  $("confirm-title").textContent = t("crm.bulk.confirmTitle", { count });
+  $("confirm-list").replaceChildren(...rows.flatMap(([key, value]) => [
+    Object.assign(document.createElement("dt"), { textContent: t(key) }), Object.assign(document.createElement("dd"), { textContent: value })
+  ]));
+  confirmed = { ...message, contacts: [...selected.values()], count, weeks: $("period").value };
+  $("bulk-confirm").returnValue = "";
+  $("bulk-confirm").showModal();
+});
+$("bulk-confirm").addEventListener("close", () => {
+  if ($("bulk-confirm").returnValue === "send" && confirmed) void run(confirmed);
+  confirmed = null;
+});
+$("stop-button").addEventListener("click", () => {
+  stopRequested = true;
+  $("stop-button").disabled = true;
+  status(t("crm.bulk.stopping"));
+});
+$("load-button").addEventListener("click", async () => {
+  reportShown = false;
+  if (await loadCustomers(1)) status(total ? t("crm.bulk.listLoaded", { count: total }) : t("zalo.empty"), total ? "success" : "");
+});
+$("period").addEventListener("change", () => { selected.clear(); if (!running) void loadCustomers(1); });
+$("prev-page").addEventListener("click", () => loadCustomers(page - 1));
+$("next-page").addEventListener("click", () => loadCustomers(page + 1));
+$("customers").addEventListener("change", (event) => { select(event.target, event.target.checked); renderSend(); });
+$("select-all").addEventListener("change", () => { for (const box of boxes()) select(box, $("select-all").checked); renderSend(); });
+$("clear-selection").addEventListener("click", () => { selected.clear(); renderSend(); });
+$("recipient-count").addEventListener("input", renderSend);
+$("message-text").addEventListener("input", renderPreview);
+$("message-image").addEventListener("change", renderPreview);
+for (const input of [$("message-text"), $("message-image")]) input.addEventListener("change", () => { if (!running) void loadCustomers(1); });
+$("remove-image").addEventListener("click", () => { $("message-image").value = ""; $("message-image").dispatchEvent(new Event("change")); });
+// Leaving mid-run can strand a customer between "sent" and "marked sent".
+window.addEventListener("beforeunload", (event) => { if (running) { event.preventDefault(); event.returnValue = ""; } });
+
+BananaI18n.bindSwitch();
+BananaI18n.onChange(() => { renderCustomers(); if (!running) status(""); });
+
+void loadSettings().then(async () => {
+  if (settings.accountName && settings.apiBase && settings.token) await loadCustomers(1);
+  else { $("settings").open = true; renderCustomers(); }
+});

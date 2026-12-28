@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Zalo CRM · Banana One</title>
+  <link rel="stylesheet" href="../../messenger-crm/dashboard/dashboard.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Banana One Zalo CRM">
+      <img class="brand-mark" src="../../../icons/banana-one.svg" alt="">
+      <span><strong>Banana One</strong><small>ZALO CRM</small></span>
+    </a>
+    <div class="topbar-right">
+      <div class="lang-switch" role="group" data-i18n-aria-label="lang.switch" aria-label="Ngôn ngữ">
+        <button type="button" data-lang-option="vi" aria-pressed="true">VI</button><button type="button" data-lang-option="en" aria-pressed="false">EN</button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="hero">
+      <div><p class="eyebrow" data-i18n="zalo.eyebrow">KHÁCH HÀNG ZALO</p><h1 data-i18n="zalo.title">Nhắn khách qua Zalo</h1><p class="subhead" data-i18n="zalo.subhead"></p></div>
+      <div class="hero-count"><span id="customer-count">0</span><small data-i18n="zalo.customers">khách có thể gửi</small></div>
+    </section>
+    <!-- The bulk-* ids are the ones the shared stylesheet (Messenger CRM) styles. -->
+    <details class="bulk-settings" id="settings">
+      <summary><span><span data-i18n="zalo.sender">Tài khoản Zalo gửi:</span> <strong id="account-shown"></strong></span><span class="bulk-settings-toggle" data-i18n="crm.bulk.settings">⚙ Cài đặt</span></summary>
+      <form id="settings-form">
+        <div class="bulk-settings-fields">
+          <label class="field"><span data-i18n="zalo.accountLabel">Tên tài khoản Zalo gửi tin</span><input name="accountName" data-i18n-placeholder="zalo.accountPlaceholder" autocomplete="off"></label>
+          <label class="field"><span data-i18n="zalo.dailyLimit">Số khách tối đa mỗi ngày</span><input type="number" name="dailyLimit"></label>
+          <label class="field"><span data-i18n="zalo.delayMin">Nghỉ tối thiểu giữa mỗi khách (giây)</span><input type="number" name="delayMin"></label>
+          <label class="field"><span data-i18n="zalo.delayMax">Nghỉ tối đa giữa mỗi khách (giây)</span><input type="number" name="delayMax"></label>
+          <label class="field"><span data-i18n="zalo.searchSeconds">Chờ kết quả tìm số (giây)</span><input type="number" name="searchSeconds"></label>
+          <label class="field"><span data-i18n="zalo.sendSeconds">Chờ sau khi nhập tin rồi mới gửi (giây)</span><input type="number" name="sendSeconds"></label>
+          <label class="field"><span data-i18n="zalo.stopAfter">Tự dừng sau số khách lỗi liên tiếp</span><input type="number" name="stopAfter"></label>
+          <label class="field"><span data-i18n="crm.apiBase">Địa chỉ API backend</span><input name="apiBase" data-i18n-placeholder="crm.apiBasePlaceholder" autocomplete="url"></label>
+          <label class="field"><span data-i18n="crm.token">API token</span><input type="password" name="token" data-i18n-placeholder="crm.tokenPlaceholder" autocomplete="off"></label>
+          <div class="field"><span>&nbsp;</span><button class="button secondary" id="save-settings" data-i18n="crm.save">Lưu cấu hình</button></div>
+        </div>
+        <p class="hint" data-i18n="zalo.settingsHint"></p>
+      </form>
+    </details>
+    <div class="status" id="bulk-status" role="status" aria-live="polite"></div>
+    <div class="bulk-grid">
+      <section class="bulk-card" aria-labelledby="step-1">
+        <h2 class="bulk-step" id="step-1"><span class="step">1</span><span data-i18n="crm.bulk.step1">Chọn người nhận</span></h2>
+        <div class="bulk-filter">
+          <label class="field"><span data-i18n="zalo.period">Lần mua gần nhất</span><select id="period">
+            <option value="" data-i18n="crm.bulk.periodAll">Tất cả thời gian</option>
+            <option value="0-3" data-i18n="crm.bulk.period0">Trong 4 tuần qua</option>
+            <option value="4-12" data-i18n="crm.bulk.period4">1–3 tháng trước</option>
+            <option value="13-25" data-i18n="crm.bulk.period13">3–6 tháng trước</option>
+            <option value="26-999" data-i18n="crm.bulk.period26">Hơn 6 tháng trước</option>
+          </select></label>
+          <button class="button secondary" id="load-button" data-i18n="crm.bulk.loadList">Tải danh sách</button>
+        </div>
+        <div class="table-wrap" style="margin-top:14px">
+          <table>
+            <thead><tr><th><input type="checkbox" id="select-all" data-i18n-aria-label="crm.bulk.selectAll" aria-label="Chọn cả trang này"></th><th data-i18n="zalo.col.customer">Khách hàng</th><th data-i18n="zalo.col.phone">Số điện thoại</th><th data-i18n="zalo.col.delivery">Mua gần nhất</th></tr></thead>
+            <tbody id="customers"></tbody>
+          </table>
+        </div>
+        <div class="bulk-list-foot">
+          <span><span id="selected-info" role="status"></span> <button class="link-button" id="clear-selection" data-i18n="crm.bulk.clearSelection" hidden>Bỏ chọn</button></span>
+          <nav class="pager" id="pager" data-i18n-aria-label="crm.pagination" aria-label="Phân trang" hidden>
+            <button class="button secondary" id="prev-page" data-i18n="crm.prev">‹ Trang trước</button>
+            <span id="page-info"></span>
+            <button class="button secondary" id="next-page" data-i18n="crm.next">Trang sau ›</button>
+          </nav>
+        </div>
+      </section>
+      <section class="bulk-card" aria-labelledby="step-2">
+        <h2 class="bulk-step" id="step-2"><span class="step">2</span><span data-i18n="crm.bulk.step2">Soạn tin nhắn</span></h2>
+        <label class="field"><span data-i18n="crm.bulk.messageLabel">Nội dung tin nhắn</span><textarea id="message-text" rows="7" data-i18n-placeholder="crm.bulk.messagePlaceholder"></textarea></label>
+        <div class="bulk-image-row">
+          <label class="button secondary bulk-file"><span data-i18n="crm.bulk.pickImage">Chọn ảnh</span><input type="file" id="message-image" accept="image/*"></label>
+          <span class="bulk-file-name" id="image-name"></span>
+          <button class="link-button" id="remove-image" data-i18n="crm.bulk.removeImage" hidden>Bỏ ảnh</button>
+        </div>
+        <h3 data-i18n="crm.bulk.previewHeading">Xem trước</h3>
+        <div class="bulk-preview">
+          <p class="bulk-preview-empty" id="preview-empty" data-i18n="crm.bulk.previewEmpty">Tin nhắn sẽ hiện ở đây.</p>
+          <p class="bulk-bubble" id="preview-text" hidden></p>
+          <img id="bulk-preview-image" hidden alt="">
+        </div>
+      </section>
+      <section class="bulk-card bulk-send" aria-labelledby="step-3">
+        <h2 class="bulk-step" id="step-3"><span class="step">3</span><span data-i18n="crm.bulk.step3">Gửi</span></h2>
+        <div id="bulk-form">
+          <label class="field" id="count-field"><span data-i18n="crm.bulk.recipients">Gửi cho bao nhiêu khách đầu danh sách</span><input type="number" id="recipient-count" min="1" value="1"></label>
+          <p class="bulk-target" id="target" hidden></p>
+          <p class="hint" id="today"></p>
+          <p class="hint" id="pause-hint"></p>
+          <button class="button primary" id="bulk-send-button"></button>
+        </div>
+        <div id="bulk-progress" hidden>
+          <p class="bulk-target" id="progress-count"></p>
+          <progress id="bulk-progress-bar" value="0" max="1" aria-labelledby="progress-count"></progress>
+          <p id="bulk-progress-result"></p>
+          <p class="hint" id="next"></p>
+          <button class="button secondary" id="stop-button" data-i18n="crm.bulk.stop">■ Dừng gửi</button>
+          <p class="hint" data-i18n="crm.bulk.keepOpen"></p>
+        </div>
+      </section>
+    </div>
+    <dialog id="bulk-confirm" aria-labelledby="confirm-title">
+      <h2 id="confirm-title"></h2>
+      <dl id="confirm-list"></dl>
+      <form method="dialog">
+        <button class="button secondary" data-i18n="crm.bulk.cancel">Xem lại</button>
+        <button class="button primary" id="confirm-button" value="send" data-i18n="crm.bulk.confirm">Gửi ngay</button>
+      </form>
+    </dialog>
+    <footer>Banana One</footer>
+  </main>
+  <script src="../../../core/i18n.js"></script>
+  <script src="../../../core/modules.js"></script>
+  <script src="../../../core/site-access.js"></script>
+  <script src="../../messenger-crm/services/settings.js"></script>
+  <script src="../../messenger-crm/services/crm-api.js"></script>
+  <script src="../../messenger-crm/i18n.js"></script>
+  <script src="../services/settings.js"></script>
+  <script src="../services/zalo-api.js"></script>
+  <script src="../i18n.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

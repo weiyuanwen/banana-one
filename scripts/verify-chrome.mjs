@@ -305,7 +305,7 @@ try {
     result.escape = visible();
     return result;
   })()`);
-  if (!shell.noPassword || shell.items.length !== 3 || !shell.menu || shell.initial.length || shell.opened.join() !== 'messenger-panel' || shell.menuAfterOpen
+  if (!shell.noPassword || shell.items.length !== 4 || !shell.menu || shell.initial.length || shell.opened.join() !== 'zalo-panel' || shell.menuAfterOpen
     || !shell.title || shell.focus !== 'back-button' || shell.back.length || !shell.menuAfterBack || shell.focusBack !== shell.items.at(-1) || shell.escape.length
     || !shell.siteAccessBefore || shell.siteAccessAuthorized) {
     throw Error('Popup menu failed: ' + JSON.stringify(shell));

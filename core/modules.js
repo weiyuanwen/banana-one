@@ -22,6 +22,10 @@
     {
       id: "messenger-crm",
       content: ["modules/messenger-crm/content/scanner.js"]
+    },
+    {
+      id: "zalo-crm",
+      content: ["modules/zalo-crm/content/sender.js"]
     }
   ];
 

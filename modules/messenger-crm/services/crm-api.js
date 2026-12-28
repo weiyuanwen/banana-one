@@ -61,5 +61,5 @@
     });
   }
 
-  globalThis.BananaCrmApi = { syncBatch, listContacts, listUnsent, markSent, markBlocked };
+  globalThis.BananaCrmApi = { request, syncBatch, listContacts, listUnsent, markSent, markBlocked };
 })();

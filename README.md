@@ -1,6 +1,6 @@
 # Banana One
 
-**One extension. Endless possibilities..** A lightweight Chrome Manifest V3 extension with sales and advertising tools for businesses on Facebook and Zalo: replace page text and Ads Manager display locally, sync Messenger contacts to your own CRM, and message them.
+**One extension. Endless possibilities..** A lightweight Chrome Manifest V3 extension with sales and advertising tools for businesses on Facebook and Zalo: replace page text and Ads Manager display locally, sync Messenger contacts to your own CRM, and message customers on Messenger and Zalo.
 
 The popup shows the active site and the number of saved edits for that page. Use Ctrl+Shift+E (Control+Shift+E on Mac) to start selecting text, or launch the picker from the popup.
 
@@ -35,6 +35,16 @@ The **Messenger CRM** item in the popup menu opens a dashboard that scans the Me
 
 After the first scan, the newest 100 conversations sync automatically whenever Messenger loads. With **Tự mở Messenger…** turned on in the connection settings (off by default), Chrome opens Messenger each time it starts and syncs the newest 250. The backend must implement `POST /messenger/contacts/sync` and `GET /messenger/contacts` with bearer-token auth, and allow CORS from `chrome-extension://` origins (the extension does not request host access to the API).
 
+## Zalo CRM
+
+The **Zalo CRM** item opens a page that messages past customers (at least one delivered order) by phone number on Zalo Web.
+
+1. Open `chat.zalo.me`, sign in, open the popup and choose **Cho phép website**.
+2. Open **Zalo CRM** → **Cài đặt**: enter the Zalo account name exactly as Zalo Web shows it, the API address and token (shared with Messenger CRM), and the pauses, daily limit and waiting times.
+3. Choose customers, write the message, send and confirm. Keep the page open while it runs.
+
+Each customer's Zalo name, avatar link and result are saved to the backend; numbers that are not on Zalo or do not accept messages are marked blocked and not listed again. The backend must implement `GET /zalo/contacts` and `POST /zalo/contacts/{customer}/profile`, `/mark-sent` and `/mark-blocked`. Check with `node scripts/verify-zalo.mjs`.
+
 Basic and FB Ads share a limit of 30 successful Apply actions. The count starts with the first save in this version and is stored locally in Chrome. Removing an edit or resetting a campaign does not reset the count. After the limit is reached, new edits are blocked and the extension displays an error. Existing saved edits can still be removed.
 
 ## Code layout
@@ -42,11 +52,11 @@ Basic and FB Ads share a limit of 30 successful Apply actions. The count starts 
 Plain scripts with no build step. Each feature lives in its own folder and shares code through `globalThis` namespaces.
 
 - `core/`: shared code: the message router (`BananaRouter`), the content-script registry (`core/modules.js`, the single place that lists each module's page scripts in load order), site access limited to Facebook/Zalo (`BananaSites`), the edit limit, and the language engine (`core/i18n.js`).
-- `modules/text-editor/`, `modules/fb-ads/`, `modules/messenger-crm/`: each has `background.js` (its message handlers), `popup-panel.js` (its view in the popup), and its page scripts under `content/`. Messenger CRM also has `services/` (settings and the CRM API client) and `dashboard/`.
+- `modules/text-editor/`, `modules/fb-ads/`, `modules/messenger-crm/`, `modules/zalo-crm/` (no `background.js`): each has `background.js` (its message handlers), `popup-panel.js` (its view in the popup), and its page scripts under `content/`. Messenger CRM also has `services/` (settings and the CRM API client) and `dashboard/`.
 - Language: Vietnamese (default) or English, switched with **VI | EN** at the top right of the popup or the dashboard; the choice applies everywhere, including the in-page editor. `core/i18n.js` holds the engine and shared strings; each module keeps its own strings in `modules/<name>/i18n.js`. Markup uses `data-i18n="key"` (plus `data-i18n-placeholder`, `-aria-label`, `-title`); code calls `BananaI18n.t("key", { name })`.
 - `popup/`: shell only: the feature menu (choose a feature to open it, **‹ Quay lại** or Escape to return), site access.
 
-To add a module (for example Zalo): create `modules/<name>/`, add its page scripts to `core/modules.js`, import its `background.js` in `background/service-worker.js`, add its menu item (`data-panel="<name>"`), panel and script tags to `popup/popup.html`, and put its Vietnamese and English strings in `modules/<name>/i18n.js`.
+To add a module : create `modules/<name>/`, add its page scripts to `core/modules.js`, import its `background.js` in `background/service-worker.js`, add its menu item (`data-panel="<name>"`), panel and script tags to `popup/popup.html`, and put its Vietnamese and English strings in `modules/<name>/i18n.js`.
 
 ## Chrome Web Store
 
