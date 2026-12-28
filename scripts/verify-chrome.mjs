@@ -547,10 +547,13 @@ try {
 
   const bulkImagePath = join(profile, 'bulk-fixture.png');
   writeFileSync(bulkImagePath, Buffer.from(pngBase64, 'base64'));
-  const { root: bulkRoot } = await call('DOM.getDocument', {}, dashboard);
-  const { nodeId: bulkImageNodeId } = await call('DOM.querySelector', { nodeId: bulkRoot.nodeId, selector: '#bulk-message-image' }, dashboard);
-  await call('DOM.setFileInputFiles', { files: [bulkImagePath], nodeId: bulkImageNodeId }, dashboard);
-  await evaluate(dashboard, `document.querySelector('#bulk-message-image').dispatchEvent(new Event('change', { bubbles: true }))`);
+  async function attachBulkImage() {
+    const { root: bulkRoot } = await call('DOM.getDocument', {}, dashboard);
+    const { nodeId: bulkImageNodeId } = await call('DOM.querySelector', { nodeId: bulkRoot.nodeId, selector: '#bulk-message-image' }, dashboard);
+    await call('DOM.setFileInputFiles', { files: [bulkImagePath], nodeId: bulkImageNodeId }, dashboard);
+    await evaluate(dashboard, `document.querySelector('#bulk-message-image').dispatchEvent(new Event('change', { bubbles: true }))`);
+  }
+  await attachBulkImage();
   let bulkImagePreview;
   for (let tries = 0; tries < 10; tries++) {
     bulkImagePreview = await evaluate(dashboard, `({ hidden: document.querySelector('#bulk-preview-image').hidden, src: document.querySelector('#bulk-preview-image').src })`);
@@ -769,7 +772,6 @@ try {
   };
   // The message text recorded on the backend by the latest mark-sent call.
   const savedMessage = () => crmRequests.findLast((item) => /\/mark-sent$/.test(item.url)).body.message;
-  // The message image is still attached from the preview test above.
   // Goes through the confirmation dialog, which must be open before anything is sent.
   const clickSend = (text, count) => `(document.querySelector('#bulk-message-text').value = ${JSON.stringify(text)},
     document.querySelector('#bulk-recipient-count').value = '${count}', document.querySelector('#bulk-send-button').click(), (async () => {
@@ -874,6 +876,7 @@ try {
   console.log('Bulk tab: changing the profile clears the selection');
   }
   if (part(3)) {
+  await attachBulkImage(); // part 1 clears it
   bulk = await bulkScenario(clickSend('Xin chào', 1));
   expectBulk('the typed recipient count (1 of 2) limits a run started with the Send button', bulk, bulk.marked === '111' && bulk.className.includes('success'));
   if (savedMessage() !== 'Xin chào\n[Kèm ảnh]') throw Error('Sent text and image not recorded: ' + JSON.stringify(savedMessage()));
