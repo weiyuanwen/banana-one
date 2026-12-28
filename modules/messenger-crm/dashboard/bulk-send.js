@@ -220,7 +220,7 @@ async function loadBulkContacts(page) {
     if (!BananaMessengerSettings.isComplete(settings)) throw new Error("bulk-not-configured");
     bulkPrevButton.disabled = bulkNextButton.disabled = true;
     const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE, ...listOptions(), messageKey: await composedMessageKey() });
-    bulkContacts = result.data;
+    bulkContacts = result.data.filter((contact) => !contact.blocked_at); // a custom list API may still return blocked ones
     bulkCurrentPage = result.current_page;
     bulkLastPage = Math.max(1, result.last_page);
     bulkTotalUnsent = result.total;
@@ -328,7 +328,7 @@ async function fetchBatch(settings, count, key) {
   for (let page = 1; contacts.length < count; page++) {
     const result = await BananaCrmApi.listUnsent(settings, { page, perPage: 100, ...listOptions(), messageKey: key });
     for (const contact of result.data) {
-      if (seen.has(contact.conversation_id)) continue;
+      if (seen.has(contact.conversation_id) || contact.blocked_at) continue; // a custom list API may still return blocked ones
       seen.add(contact.conversation_id);
       contacts.push(contact);
     }
@@ -432,9 +432,12 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
   try {
     const settings = await bulkSettings(accountName);
     const key = await messageKey(text, image);
-    const queue = contacts.length ? contacts.filter((contact) => contact.last_sent_message_key !== key) : await fetchBatch(settings, recipientCount, key);
+    const queue = contacts.length ? contacts.filter((contact) => !contact.blocked_at && contact.last_sent_message_key !== key) : await fetchBatch(settings, recipientCount, key);
     if (!queue.length) { report(t("crm.bulk.noneLeft"), "error"); return; }
-    for (const contact of contacts) if (!queue.includes(contact)) fail("crm.bulk.sameMessage", { name: contact.contact_name });
+    for (const contact of contacts) if (!queue.includes(contact)) {
+      if (contact.blocked_at) fail("crm.bulk.skip", { name: contact.contact_name, error: t("crm.blocked", { reason: contact.blocked_reason || "" }) });
+      else fail("crm.bulk.sameMessage", { name: contact.contact_name });
+    }
     let sent = 0;
     for (const [index, contact] of queue.entries()) {
       if (stopRequested) break;
@@ -459,7 +462,18 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
         if (result.sentCount === 0 && !uncertain) {
           // No access to the site at all: every remaining contact would fail the same way.
           if (result.error === "site-permission-required") throw new Error(result.error);
-          fail("crm.bulk.skip", { name, error: errorMessage(new Error(result.error)) });
+          const reason = errorMessage(new Error(result.error));
+          if (!isBlockedError(result.error)) fail("crm.bulk.skip", { name, error: reason });
+          else {
+            // Nothing was sent, so failing to save the mark only means this contact is tried again next time.
+            try {
+              await BananaCrmApi.markBlocked(settings, contact.conversation_id, reason);
+              removeContactRow(contact.conversation_id);
+              fail("crm.markedBlocked", { name, error: reason });
+            } catch (error) {
+              fail("crm.markBlockedFailed", { name, error: reason, saveError: errorMessage(error) });
+            }
+          }
         } else {
           // At least one repeat sent, or may have: track it as sent even if a later repeat failed. Wrongly treating it
           // as unsent would message the same person again on the next run.

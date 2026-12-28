@@ -53,5 +53,13 @@
     });
   }
 
-  globalThis.BananaCrmApi = { syncBatch, listContacts, listUnsent, markSent };
+  function markBlocked(settings, conversationId, reason) {
+    return request(settings, "/messenger/contacts/" + conversationId + "/mark-blocked", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ facebook_account_name: settings.accountName, reason })
+    });
+  }
+
+  globalThis.BananaCrmApi = { syncBatch, listContacts, listUnsent, markSent, markBlocked };
 })();

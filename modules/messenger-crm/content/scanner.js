@@ -255,6 +255,13 @@
     return editors.find((element) => /nhắn tin|message|reply|viết cho|write to/i.test(element.getAttribute("aria-label") || "")) || editors.at(-1);
   }
 
+  // The notice Messenger shows in place of the composer when a contact cannot be messaged. The exact markup is not
+  // confirmed live, so it is only looked for once the composer is known to be missing, and never in the chat list.
+  function hasUnavailableNotice() {
+    return [...document.querySelectorAll("span,div")].some((element) => !element.closest('[role="grid"]') && element.textContent.length < 200
+      && /^\s*(người (dùng )?này|this (person|user|account))\b.*(không|n['’]t|not).*(nhận|receiv).*(tin nhắn|message)/i.test(element.textContent) && visible(element));
+  }
+
   // Messenger's composer is a Lexical editor: it reverts text put in the DOM by execCommand or synthetic input/paste
   // events, and only its own setEditorState works (confirmed live). That lives on composer.__lexicalEditor, a page-world
   // property this isolated-world script cannot see, and facebook.com's CSP can refuse an injected <script>, so the
@@ -294,7 +301,7 @@
     if (wrongConversation()) return { ok: false, error: "conversation-mismatch" };
     const composer = await poll(findComposer);
     if (accountName !== undefined && !accountMatches(accountName)) return { ok: false, error: "account-mismatch" };
-    if (!composer) return { ok: false, error: "composer-not-found" };
+    if (!composer) return { ok: false, error: hasUnavailableNotice() ? "recipient-unavailable" : "composer-not-found" };
     composer.focus();
     await insertComposerText(composer, text);
     // Lexical's own DOM paint can lag its setEditorState call, so recheck briefly rather than reading innerText

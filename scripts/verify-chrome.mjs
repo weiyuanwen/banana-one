@@ -62,6 +62,7 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 //   composerDelayMs         the composer and Send button render this long after the page loads
 //   clearDelayMs            how long after Send the composer empties (null: never); it then requests /composer-cleared
 //   leaveOnClick: n         the tab navigates away on the n-th Send click, before the content script can answer
+//   composer: false         no composer or Send button; notice is shown in their place
 //   account                 the signed-in profile name
 //   lexical: true           the composer mimics real Messenger's Lexical editor: only setEditorState (reached through the
 //                            page-world __lexicalEditor property) changes it, any other DOM edit is reverted. The
@@ -72,8 +73,8 @@ const messengerRow = (id, name, label) => `<div role="row"><a href="/messages/t/
 //                            ("Press Enter to send") — a div[role=button], not a <button> — confirmed live.
 //   lexicalRenderDelayMs    (lexical only) delays the Lexical mock's DOM paint after setEditorState, simulating
 //                            async reconciliation on the real site.
-function buildMessengerPage({ pasteImage = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop', lexical = false, sendLabel = 'Gửi', sendButton = true, lexicalRenderDelayMs = 0 } = {}) {
-  const composer = (lexical ? `<div role="button" aria-label="Gửi nhãn dán" onclick="fetch('/decoy-clicked')">Nhãn dán</div>` : '')
+function buildMessengerPage({ pasteImage = true, failSecondSend = false, composerDelayMs = 0, clearDelayMs = 0, leaveOnClick = 0, account = 'Test Shop', lexical = false, sendLabel = 'Gửi', sendButton = true, lexicalRenderDelayMs = 0, composer: hasComposer = true, notice = '' } = {}) {
+  const composer = !hasComposer ? `<div><span>${notice}</span></div>` : (lexical ? `<div role="button" aria-label="Gửi nhãn dán" onclick="fetch('/decoy-clicked')">Nhãn dán</div>` : '')
     + `<div contenteditable="true" role="textbox" aria-label="${lexical ? 'Viết cho Khách' : 'Nhắn tin'}" ${lexical ? 'data-lexical-editor="true"' : ''} id="composer"></div>`
     + `<div role="button" id="send" aria-label="${lexical ? 'Gửi lượt thích' : sendLabel}" onclick="this.ariaLabel === 'Gửi lượt thích' ? fetch('/decoy-clicked') : onSend('click')">Gửi</div>`;
   // Runs after the composer markup: it needs the element to exist.
@@ -161,7 +162,10 @@ let decoyClicks = 0;
 const conversationHits = [];
 const crmRequests = [];
 const sentIds = new Set();
+const blocked = new Map(); // conversation id -> reason
 const sentKeys = new Map(); // message_key of each contact's last send
+let listIncludesBlocked = false; // a custom list API that does not filter blocked contacts out
+let failMarkBlocked = false; // a backend that does not have mark-blocked yet
 let failMarkSent = false; // Task 4 scenario: the backend's mark-sent call fails every time, to prove exhausted retries halt the whole run.
 let failListAfterMarkSent = false; // The whole backend goes down at the moment mark-sent is called: list requests fail from then on too.
 let listDown = false;
@@ -181,15 +185,20 @@ const crmServer = createServer((req, res) => {
       sentKeys.set(req.url.match(/contacts\/([^/?]+)\/mark-sent$/)[1], JSON.parse(body).message_key);
       return res.end(JSON.stringify({ sent_count: 1, last_sent_at: new Date().toISOString() }));
     }
+    if (req.method === 'POST' && /\/mark-blocked$/.test(req.url)) {
+      if (failMarkBlocked) { res.statusCode = 404; return res.end('{}'); }
+      blocked.set(req.url.match(/contacts\/([^/?]+)\/mark-blocked$/)[1], JSON.parse(body).reason);
+      return res.end('{}');
+    }
     if (req.method === 'POST') return res.end(JSON.stringify({ created: JSON.parse(body).contacts.length, updated: 0 }));
     if (listDown) { res.statusCode = 500; return res.end(JSON.stringify({ error: 'down' })); }
-    let saved = crmRequests.filter((item) => item.method === 'POST' && !/\/mark-sent$/.test(item.url)).flatMap((item) => item.body.contacts.map((contact) => ({ ...contact, account: item.body.facebook_account_name })));
+    let saved = crmRequests.filter((item) => item.method === 'POST' && !/\/mark-(sent|blocked)$/.test(item.url)).flatMap((item) => item.body.contacts.map((contact) => ({ ...contact, account: item.body.facebook_account_name })));
     saved = saved.filter((contact) => contact.account === new URL(req.url, 'http://x').searchParams.get('facebook_account_name')); // like the backend
     if (req.url.includes('unsent_only=1')) {
       const key = new URL(req.url, 'http://x').searchParams.get('message_key');
-      saved = saved.filter(({ conversation_id: id }) => !sentIds.has(id) || (key && sentKeys.get(id) && sentKeys.get(id) !== key));
+      saved = saved.filter(({ conversation_id: id }) => listIncludesBlocked || !blocked.has(id)).filter(({ conversation_id: id }) => !sentIds.has(id) || (key && sentKeys.get(id) && sentKeys.get(id) !== key));
     }
-    res.end(JSON.stringify({ data: saved.map((contact) => ({ ...contact, phone: null, customer_name: null })), current_page: 1, last_page: 1, total: saved.length }));
+    res.end(JSON.stringify({ data: saved.map((contact) => ({ ...contact, phone: null, customer_name: null, blocked_at: blocked.has(contact.conversation_id) ? new Date().toISOString() : null, blocked_reason: blocked.get(contact.conversation_id) || null })), current_page: 1, last_page: 1, total: saved.length }));
   });
 });
 await new Promise((done) => crmServer.listen(0, '127.0.0.1', done));
@@ -915,6 +924,41 @@ try {
   bulk = await bulkScenario({}, { account: 'Another Shop' });
   expectBulk('nothing is sent under a different Facebook profile', bulk,
     bulk.marked === '' && bulk.text.includes('Khách A') && bulk.text.includes('không khớp') && bulk.className.includes('error'));
+
+  // A contact that cannot be messaged is saved as blocked with the reason, leaves the list, and is never marked sent.
+  const notice = 'Người dùng này không nhận tin nhắn trên Messenger';
+  bulk = await bulkScenario({}, { composer: false, notice });
+  bulk.blocked = [...blocked];
+  expectBulk('a contact who does not receive messages is saved as blocked', bulk, bulk.marked === '' && JSON.stringify(bulk.blocked) === JSON.stringify([['111', notice]])
+    && bulk.text.includes('Đã đánh dấu là bị chặn') && !await evaluate(dashboard, `!!document.querySelector('#bulk-contacts-body input[value="111"]')`));
+  bulk = await bulkScenario({}, { composer: false });
+  bulk.blocked = [...blocked];
+  expectBulk('the next run skips the blocked contact; a missing message box also blocks', bulk, bulk.marked === '' && bulk.hits.map((hit) => hit.id).join() === '222'
+    && blocked.get('222') === 'Không thấy ô soạn tin nhắn');
+  await evaluate(dashboard, `loadContacts(1)`);
+  const blockedList = await evaluate(dashboard, `({ badges: [...document.querySelectorAll('#contacts-body .blocked-badge')].map((el) => el.textContent),
+    headers: [...document.querySelectorAll('#scan-panel th')].filter((el) => !el.hidden).map((el) => el.textContent), links: [...document.querySelectorAll('#contacts-body .url-link')].filter((el) => !el.closest('td').hidden).length })`);
+  if (!blockedList.badges.includes('Bị chặn: ' + notice) || blockedList.headers.includes('Hội thoại') || blockedList.links) throw Error('Blocked marks or hidden column failed: ' + JSON.stringify(blockedList));
+  const locked = await evaluate(dashboard, `[...document.querySelectorAll('#contacts-body tr')].every((row) => row.querySelector('.send-button').disabled && row.querySelector('.message-input').disabled)`);
+  if (!locked) throw Error('A blocked contact can still be messaged from the list');
+  blocked.delete('222');
+  listIncludesBlocked = true;
+  bulk = await bulkScenario({ recipientCount: 2 });
+  expectBulk('a blocked contact returned by the list API is still not sent to', bulk, bulk.marked === '222' && bulk.hits.map((hit) => hit.id).join() === '222');
+  sentIds.clear();
+  await evaluate(dashboard, `BananaBulkSend.loadContacts(1)`);
+  const shown = await evaluate(dashboard, `[...new Set([...document.querySelectorAll('#bulk-contacts-body input[type=checkbox]')].map((box) => box.value))].join()`);
+  if (shown !== '222') throw Error('A blocked contact is shown in the send list: ' + shown);
+  listIncludesBlocked = false;
+  bulk = await bulkScenario({ contacts: ['111', '222'].map((conversation_id) => ({ conversation_id, contact_name: 'Khách ' + conversation_id, conversation_url: adsOrigin + '/messages/t/' + conversation_id, blocked_at: conversation_id === '111' ? 'x' : null, blocked_reason: notice })) });
+  expectBulk('a ticked blocked contact is skipped with its reason', bulk, bulk.marked === '222' && bulk.hits.length === 1 && bulk.text.includes('Bị chặn: ' + notice));
+  blocked.clear();
+  failMarkBlocked = true;
+  bulk = await bulkScenario({ recipientCount: 2 }, { composer: false });
+  failMarkBlocked = false;
+  expectBulk('a blocked mark that cannot be saved is reported and the run continues', bulk, bulk.marked === '' && bulk.hits.length === 2 && bulk.text.includes('Chưa lưu được dấu bị chặn'));
+  bulk = await bulkScenario({}, { composer: false, account: 'Another Shop' });
+  expectBulk('a missing message box under a different profile blocks nobody', { ...bulk, blocked: [...blocked] }, blocked.size === 0 && bulk.text.includes('không khớp'));
 
   hangConversation = '111';
   bulk = await bulkScenario({ recipientCount: 2 });

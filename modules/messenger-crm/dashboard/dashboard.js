@@ -63,6 +63,9 @@ function errorMessage(error) {
             : text || t("crm.err.generic");
 }
 
+// Send errors that mean the contact cannot be messaged at all: saved in the CRM as blocked, with the text shown here.
+const isBlockedError = (code) => code === "recipient-unavailable" || code === "composer-not-found";
+
 function formSettings() {
   return { accountName: accountInput.value.trim(), apiBase: apiBaseInput.value.trim().replace(/\/+$/, ""), token: tokenInput.value.trim() };
 }
@@ -105,6 +108,12 @@ function renderContacts() {
     const name = document.createElement("td");
     name.className = "contact-name";
     name.textContent = contact.contact_name;
+    if (contact.blocked_at) {
+      const badge = document.createElement("small");
+      badge.className = "blocked-badge";
+      badge.textContent = t("crm.blocked", { reason: contact.blocked_reason || "" });
+      name.append(badge);
+    }
     const id = document.createElement("td");
     id.className = "id-cell";
     id.textContent = contact.conversation_id;
@@ -117,6 +126,7 @@ function renderContacts() {
     lastMessage.textContent = contact.last_message_at ? new Date(contact.last_message_at).toLocaleDateString(BananaI18n.get() === "en" ? "en-GB" : "vi-VN") : "—";
     if (contact.last_message_label) lastMessage.title = t("crm.lastMessageAt", { label: contact.last_message_label });
     const urlCell = document.createElement("td");
+    urlCell.hidden = true; // hidden for now, with its column header in dashboard.html
     const link = document.createElement("a");
     link.className = "url-link";
     link.href = contact.conversation_url;
@@ -134,11 +144,13 @@ function renderContacts() {
     const send = document.createElement("button");
     send.className = "send-button";
     send.textContent = t("crm.send");
+    input.disabled = send.disabled = Boolean(contact.blocked_at); // a blocked contact is never messaged again
     send.addEventListener("click", async () => {
       const text = input.value.trim();
       if (!text) { status(t("crm.sendEmpty"), "error"); input.focus(); return; }
       send.disabled = true;
       status(t("crm.sendOpening", { name: contact.contact_name }));
+      const settings = formSettings();
       try {
         const tab = await messengerTab();
         const loaded = waitForMessengerTab(tab.id);
@@ -147,6 +159,7 @@ function renderContacts() {
         const result = await chrome.tabs.sendMessage(tab.id, {
           type: "SEND_MESSENGER_MESSAGE",
           text,
+          accountName: settings.accountName, // under another profile a missing composer says nothing about this contact
           conversationId: contact.conversation_id
         }).catch(() => ({ ok: false, error: "send-uncertain" }));
         if (!result || !result.ok) throw new Error((result && result.error) || "send-failed");
@@ -154,7 +167,19 @@ function renderContacts() {
         input.value = "";
       } catch (error) {
         // "Not sent" would invite a second send when the message may in fact have gone out.
-        status(error.message === "send-uncertain" ? errorMessage(error) : t("crm.sendFailed"), "error");
+        if (isBlockedError(error.message)) {
+          const reason = errorMessage(error);
+          try {
+            await BananaCrmApi.markBlocked(settings, contact.conversation_id, reason);
+            removeContactRow(contact.conversation_id); // bulk-send.js: also drops a tick made there earlier
+            await loadContacts(currentPage);
+            status(t("crm.markedBlocked", { name: contact.contact_name, error: reason }), "error");
+          } catch (saveError) {
+            status(t("crm.markBlockedFailed", { name: contact.contact_name, error: reason, saveError: errorMessage(saveError) }), "error");
+          }
+          return;
+        }
+        status(["send-uncertain", "account-mismatch"].includes(error.message) ? errorMessage(error) : t("crm.sendFailed"), "error");
       } finally {
         send.disabled = false;
       }
