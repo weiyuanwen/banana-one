@@ -1,6 +1,6 @@
 BananaI18n.add({
   vi: {
-    "ads.menuTitle": "FB Ads",
+    "ads.menuTitle": "Facebook Ads",
     "ads.menuDesc": "Đọc và chỉnh hiển thị bảng chiến dịch Ads Manager",
     "ads.heading": "Chiến dịch",
     "ads.sub": "Đọc từ bảng Ads Manager đang mở",
@@ -39,7 +39,7 @@ BananaI18n.add({
     "ads.scanFailed": "Có lỗi khi quét campaign. Hãy tải lại trang rồi thử lại."
   },
   en: {
-    "ads.menuTitle": "FB Ads",
+    "ads.menuTitle": "Facebook Ads",
     "ads.menuDesc": "Read and adjust the Ads Manager campaign table display",
     "ads.heading": "Campaigns",
     "ads.sub": "Read from the open Ads Manager table",

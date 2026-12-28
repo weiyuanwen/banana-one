@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Zalo CRM · Banana One</title>
+  <title>Zalo Sales · Banana One</title>
   <link rel="stylesheet" href="../../messenger-crm/dashboard/dashboard.css">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#" aria-label="Banana One Zalo CRM">
+    <a class="brand" href="#" aria-label="Banana One Zalo Sales">
       <img class="brand-mark" src="../../../icons/banana-one.svg" alt="">
-      <span><strong>Banana One</strong><small>ZALO CRM</small></span>
+      <span><strong>Banana One</strong><small>ZALO SALES</small></span>
     </a>
     <div class="topbar-right">
       <div class="lang-switch" role="group" data-i18n-aria-label="lang.switch" aria-label="Ngôn ngữ">
@@ -23,21 +23,21 @@
       <div><p class="eyebrow" data-i18n="zalo.eyebrow">KHÁCH HÀNG ZALO</p><h1 data-i18n="zalo.title">Nhắn khách qua Zalo</h1><p class="subhead" data-i18n="zalo.subhead"></p></div>
       <div class="hero-count"><span id="customer-count">0</span><small data-i18n="zalo.customers">khách có thể gửi</small></div>
     </section>
-    <!-- The bulk-* ids are the ones the shared stylesheet (Messenger CRM) styles. -->
+    <!-- The bulk-* ids are the ones the shared stylesheet (Messenger Sales) styles. -->
     <details class="bulk-settings" id="settings">
       <summary><span><span data-i18n="zalo.sender">Tài khoản Zalo gửi:</span> <strong id="account-shown"></strong></span><span class="bulk-settings-toggle" data-i18n="crm.bulk.settings">⚙ Cài đặt</span></summary>
       <form id="settings-form">
-        <div class="bulk-settings-fields">
-          <label class="field"><span data-i18n="zalo.accountLabel">Tên tài khoản Zalo gửi tin</span><input name="accountName" data-i18n-placeholder="zalo.accountPlaceholder" autocomplete="off"></label>
+        <div class="bulk-settings-fields four-columns">
+          <label class="field wide"><span data-i18n="zalo.accountLabel">Tên tài khoản Zalo gửi tin</span><input name="accountName" data-i18n-placeholder="zalo.accountPlaceholder" autocomplete="off"></label>
           <label class="field"><span data-i18n="zalo.dailyLimit">Số khách tối đa mỗi ngày</span><input type="number" name="dailyLimit"></label>
+          <label class="field"><span data-i18n="zalo.stopAfter">Tự dừng sau số khách lỗi liên tiếp</span><input type="number" name="stopAfter"></label>
           <label class="field"><span data-i18n="zalo.delayMin">Nghỉ tối thiểu giữa mỗi khách (giây)</span><input type="number" name="delayMin"></label>
           <label class="field"><span data-i18n="zalo.delayMax">Nghỉ tối đa giữa mỗi khách (giây)</span><input type="number" name="delayMax"></label>
           <label class="field"><span data-i18n="zalo.searchSeconds">Chờ kết quả tìm số (giây)</span><input type="number" name="searchSeconds"></label>
           <label class="field"><span data-i18n="zalo.sendSeconds">Chờ sau khi nhập tin rồi mới gửi (giây)</span><input type="number" name="sendSeconds"></label>
-          <label class="field"><span data-i18n="zalo.stopAfter">Tự dừng sau số khách lỗi liên tiếp</span><input type="number" name="stopAfter"></label>
-          <label class="field"><span data-i18n="crm.apiBase">Địa chỉ API backend</span><input name="apiBase" data-i18n-placeholder="crm.apiBasePlaceholder" autocomplete="url"></label>
+          <label class="field wide"><span data-i18n="crm.apiBase">Địa chỉ API backend</span><input name="apiBase" data-i18n-placeholder="crm.apiBasePlaceholder" autocomplete="url"></label>
           <label class="field"><span data-i18n="crm.token">API token</span><input type="password" name="token" data-i18n-placeholder="crm.tokenPlaceholder" autocomplete="off"></label>
-          <div class="field"><span>&nbsp;</span><button class="button secondary" id="save-settings" data-i18n="crm.save">Lưu cấu hình</button></div>
+          <button class="button primary" id="save-settings" data-i18n="crm.save">Lưu cấu hình</button>
         </div>
         <p class="hint" data-i18n="zalo.settingsHint"></p>
       </form>
@@ -125,6 +125,7 @@
   <script src="../services/settings.js"></script>
   <script src="../services/zalo-api.js"></script>
   <script src="../i18n.js"></script>
+  <script src="../../../core/form.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>

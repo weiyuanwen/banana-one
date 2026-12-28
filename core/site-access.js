@@ -2,8 +2,8 @@
   const KEY = "banana.authorizedSites.v1";
   const FILES = BananaModules.contentFiles();
 
-  // Single purpose: Facebook and Zalo only. Keep in sync with optional_host_permissions in manifest.json.
-  const ALLOWED_HOST = /(^|\.)(facebook\.com|zalo\.me)$/i;
+  // Single purpose: Facebook, Zalo and TikTok Ads only. Keep in sync with optional_host_permissions in manifest.json.
+  const ALLOWED_HOST = /(^|\.)(facebook\.com|zalo\.me)$|^ads\.tiktok\.com$/i;
 
   function siteForUrl(value) {
     try {
@@ -56,7 +56,7 @@
       const site = siteForUrl(origin);
       if (await contains(site)) await register(site);
       else if (site) await revoke(site, false);
-      // Sites authorised before the Facebook/Zalo restriction: drop the record, script and host access.
+      // Sites authorised before the site restriction: drop the record, script and host access.
       else await revoke({ origin, pattern: origin + "/*" }).catch(() => {});
     }
   }

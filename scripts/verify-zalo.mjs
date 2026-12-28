@@ -134,6 +134,12 @@ try {
   const heading = await evaluate(`document.querySelector('h1').textContent + document.documentElement.lang`);
   check('the page opens in English until a language is picked', /^[\x20-\x7e]+en$/.test(heading), heading);
   await evaluate(`BananaI18n.set('vi')`);
+  const empty = await evaluate(`(() => { document.querySelector('#bulk-send-button').click(); const f = document.querySelector('#settings-form'), red = () => [...document.querySelectorAll('[aria-invalid]')].map((el) => el.name).join();
+    const result = { red: red(), toast: document.querySelector('.toast.error span')?.textContent, focus: document.activeElement.name };
+    f.elements.accountName.value = 'x'; f.elements.accountName.dispatchEvent(new Event('input')); result.after = red();
+    const eye = document.querySelector('.secret-toggle'); eye.click(); result.shown = f.elements.token.type; eye.click(); result.hidden = f.elements.token.type; return result; })()`);
+  check('empty settings turn red with a toast naming them, and the eye shows and hides the token', empty.red === 'accountName,apiBase,token' && empty.toast?.includes('API token') && empty.focus === 'accountName'
+    && empty.after === 'apiBase,token' && empty.shown === 'text' && empty.hidden === 'password', empty);
   await configure();
   const page = await evaluate(`({ rows: document.querySelectorAll('#customers input').length, account: document.querySelector('#account-shown').textContent, first: document.querySelector('#customers tr').innerText,
     raw: [...document.querySelectorAll('body *')].filter((el) => !el.children.length && /^(zalo|crm)\\.[\\w.]+$/.test(el.textContent.trim())).map((el) => el.textContent) })`);

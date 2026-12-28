@@ -1,7 +1,7 @@
 BananaI18n.add({
   vi: {
     "basic.menuTitle": "Sửa chữ trên trang",
-    "basic.menuDesc": "Chọn chữ trên Facebook/Zalo để thay, giữ lại sau khi tải lại",
+    "basic.menuDesc": "Chọn chữ trên Facebook/Zalo/TikTok Ads để thay, giữ lại sau khi tải lại",
     "basic.currentPage": "Trang hiện tại",
     "basic.edit": "Chọn chữ để sửa",
     "basic.starting": "Đang mở công cụ chọn chữ…",
@@ -23,7 +23,7 @@ BananaI18n.add({
     "basic.savedUnsupported": "Đã lưu, nhưng phần tử này không hiển thị được. Hãy chọn một phần tử chữ đơn.",
     "basic.savedReload": "Đã lưu. Tải lại trang để kết nối lại công cụ sửa chữ.",
     "basic.saveFailed": "Không lưu được chỉnh sửa này. Hãy thử lại.",
-    "basic.openPage": "Hãy mở một trang Facebook hoặc Zalo trước.",
+    "basic.openPage": "Hãy mở một trang Facebook, Zalo hoặc TikTok Ads trước.",
     "basic.startFailed": "Không khởi động được. Tải lại trang rồi thử lại.",
     "basic.dialog": "Sửa chữ trên trang",
     "basic.replacement": "Chữ thay thế",
@@ -35,7 +35,7 @@ BananaI18n.add({
   },
   en: {
     "basic.menuTitle": "Edit page text",
-    "basic.menuDesc": "Pick text on Facebook/Zalo to replace; it stays after reload",
+    "basic.menuDesc": "Pick text on Facebook/Zalo/TikTok Ads to replace; it stays after reload",
     "basic.currentPage": "Current page",
     "basic.edit": "Edit page text",
     "basic.starting": "Starting text picker…",
@@ -57,7 +57,7 @@ BananaI18n.add({
     "basic.savedUnsupported": "Saved, but this element cannot be displayed. Select a single text element.",
     "basic.savedReload": "Saved. Reload this page to reconnect the editor.",
     "basic.saveFailed": "Could not save this edit. Try again.",
-    "basic.openPage": "Open a Facebook or Zalo page first.",
+    "basic.openPage": "Open a Facebook, Zalo or TikTok Ads page first.",
     "basic.startFailed": "Could not start. Reload this page and try again.",
     "basic.dialog": "Edit page text",
     "basic.replacement": "Replacement text",

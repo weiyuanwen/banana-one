@@ -60,6 +60,17 @@ main { max-width: 1440px; margin: auto; padding: 34px; }
 .field { display: grid; gap: 7px; color: var(--ink); font-size: 11px; font-weight: 650; }
 .field input { height: 39px; border: 1px solid var(--control-line); border-radius: 0; background: var(--panel); padding: 0 11px; color: var(--ink); font: 13px Inter, ui-sans-serif, system-ui, sans-serif; outline: none; }
 .field input:focus { border-color: var(--banana-border); box-shadow: 0 0 0 3px #facc1540; }
+.field [aria-invalid="true"], .message-input[aria-invalid="true"] { border-color: var(--error); background: #fdf3f2; }
+.field:has([aria-invalid="true"]) > [data-i18n] { color: var(--error); }
+.secret { position: relative; display: block; }
+.secret input { width: 100%; padding-right: 42px; }
+.secret-toggle { position: absolute; inset: 1px 1px 1px auto; width: 38px; display: grid; place-items: center; border: 0; padding: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.secret-toggle:hover { color: var(--ink); }
+.secret-toggle[aria-pressed="true"] .slash { display: none; }
+.toast { position: fixed; top: 84px; right: 34px; z-index: 10; display: flex; align-items: start; gap: 12px; width: 360px; max-height: 40vh; overflow: auto; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--leaf); background: var(--panel); box-shadow: 0 8px 24px #18181b29; font-size: 13px; line-height: 1.45; }
+.toast.error { border-color: var(--error); color: var(--error); background: #fdf3f2; font-weight: 600; }
+.toast span { flex: 1; overflow-wrap: anywhere; }
+.toast button { border: 0; padding: 0 4px; background: transparent; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
 .account-field { flex: 1; }
 .button { height: 39px; border: 1px solid transparent; border-radius: 0; padding: 0 16px; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
 .button:disabled { opacity: .55; cursor: wait; }
@@ -108,6 +119,11 @@ th:last-child { width: 13%; }
 .bulk-settings summary:hover { background: var(--panel-hover); }
 .bulk-settings-toggle { color: var(--banana-border-hover); font-size: 12px; font-weight: 650; }
 .bulk-settings-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 12px 14px 0; }
+/* Zalo CRM: number inputs take one column, long text two. */
+.bulk-settings-fields.four-columns { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; }
+.four-columns .field input { width: 100%; min-width: 0; }
+.four-columns .wide { grid-column: span 2; }
+@media (max-width: 900px) { .bulk-settings-fields.four-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .bulk-settings .hint { padding: 0 14px; }
 #bulk-status { font-size: 13px; line-height: 1.5; margin-bottom: 14px; }
 #bulk-status:empty { display: none; }

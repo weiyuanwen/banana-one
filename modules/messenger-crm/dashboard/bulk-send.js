@@ -30,6 +30,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function bulkSingleStatus(message, kind) {
   bulkSingleStatusBox.textContent = message;
   bulkSingleStatusBox.className = "status " + (kind || "");
+  if (kind) BananaForm.toast(message, kind);
 }
 
 // Scoped to this tab only (not the Scan tab's shared settings.accountName): the operator may confirm a different
@@ -43,10 +44,6 @@ async function loadBulkAccountName() {
 }
 function renderAccount() {
   $bulk("account-shown").textContent = bulkAccountNameInput.value.trim() || t("crm.bulk.noAccount");
-}
-function askAccount() {
-  $bulk("settings").open = true;
-  bulkAccountNameInput.focus();
 }
 bulkAccountNameInput.addEventListener("change", () => {
   chrome.storage.local.set({ [BULK_ACCOUNT_KEY]: bulkAccountNameInput.value.trim() });
@@ -217,6 +214,8 @@ function bulkStatus(message, kind) {
   listErrorShown = false;
   bulkStatusBox.textContent = message;
   bulkStatusBox.className = "status " + (kind || "");
+  // The list also loads while another tab is shown; only a run is worth announcing there.
+  if (kind && (running || !$bulk("panel").hidden)) BananaForm.toast(message, kind);
 }
 
 // Named loadBulkContacts (not loadContacts): classic scripts share one global scope, and a same-named top-level
@@ -558,10 +557,11 @@ bulkPrevButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage 
 bulkNextButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage + 1));
 bulkSendButton.addEventListener("click", async () => {
   const accountName = bulkAccountNameInput.value.trim();
-  if (!accountName) { bulkStatus(t("crm.needAccount"), "error"); askAccount(); return; }
+  if (!accountName) { bulkStatus(BananaForm.missing([bulkAccountNameInput]), "error"); return; }
+  if (connectionMissing()) return;
   const text = bulkMessageText.value.trim();
   const file = bulkMessageImage.files[0];
-  if (!text && !file) { bulkStatus(t("crm.sendEmpty"), "error"); bulkMessageText.focus(); return; }
+  if (!text && !file) { BananaForm.markInvalid(bulkMessageText); bulkStatus(t("crm.sendEmpty"), "error"); bulkMessageText.focus(); return; }
   let image = null;
   try { if (file) image = await fileToImage(file); }
   catch { bulkStatus(t("crm.bulk.imageError"), "error"); return; }
@@ -622,12 +622,12 @@ bulkStopButton.addEventListener("click", () => stop());
 // never calls markSent, never touches bulkContacts/bulkTotalUnsent.
 bulkSingleSendButton.addEventListener("click", async () => {
   const accountName = bulkAccountNameInput.value.trim();
-  if (!accountName) { bulkSingleStatus(t("crm.needAccount"), "error"); askAccount(); return; }
+  if (!accountName) { bulkSingleStatus(BananaForm.missing([bulkAccountNameInput]), "error"); return; }
   const conversationId = extractConversationId(bulkSingleLinkInput.value);
-  if (!conversationId) { bulkSingleStatus(t("crm.bulk.singleInvalidLink"), "error"); bulkSingleLinkInput.focus(); return; }
+  if (!conversationId) { BananaForm.markInvalid(bulkSingleLinkInput); bulkSingleStatus(t("crm.bulk.singleInvalidLink"), "error"); bulkSingleLinkInput.focus(); return; }
   const text = bulkMessageText.value.trim();
   const file = bulkMessageImage.files[0];
-  if (!text && !file) { bulkSingleStatus(t("crm.sendEmpty"), "error"); bulkMessageText.focus(); return; }
+  if (!text && !file) { BananaForm.markInvalid(bulkMessageText); bulkSingleStatus(t("crm.sendEmpty"), "error"); bulkMessageText.focus(); return; }
   let image = null;
   try { if (file) image = await fileToImage(file); }
   catch { bulkSingleStatus(t("crm.bulk.imageError"), "error"); return; }

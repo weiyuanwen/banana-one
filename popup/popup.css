@@ -54,9 +54,9 @@ textarea::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover);
 
 main { padding: 18px; }
 
-/* Site access only matters inside a feature that acts on the current page. */
-body:not(.in-feature) .site-access,
-body.site-independent .site-access,
+/* Above the menu whenever the current page can be allowed. Other pages only get the hint inside a feature that needs the page. */
+body:not(.site-supported):not(.in-feature) .site-access,
+body.site-independent:not(.site-supported) .site-access,
 /* Once a site is allowed it stays allowed; revoking is done in Chrome's extension settings. */
 body.site-authorized .site-access { display: none !important; }
 /* Panels that act on the current page need its site authorised; data-site-independent panels (Messenger CRM) do not. */
@@ -64,18 +64,30 @@ body:not(.site-authorized) .tab-panel:not([data-site-independent]) { display: no
 .messenger-panel { display: grid; gap: 10px; }
 .messenger-panel[hidden] { display: none; }
 .site-access { display: grid; gap: 6px; margin-bottom: 12px; padding: 10px; border: 1px solid var(--line); background: var(--panel); }
+.site-supported .site-access { border-color: var(--banana-border); background: var(--banana-wash); }
+.site-supported .site-access button { border-color: var(--banana-border); background: var(--banana); }
+.site-supported .site-access button:hover { background: var(--banana-hover); }
 .site-access p { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: 12px; }
 .site-access button { justify-self: start; }
 .privacy-link { margin-top: 14px; font-size: 11px; }
 .privacy-link a { color: var(--muted); }
 
 .feature-menu { display: grid; gap: 6px; }
+.menu-group summary { list-style: none; }
+.menu-group summary::-webkit-details-marker { display: none; }
+.menu-group summary .menu-chevron { transition: transform 120ms ease; }
+.menu-group[open] summary .menu-chevron { transform: rotate(90deg); }
+.menu-group[open] summary { border-color: var(--banana-border); background: var(--banana-wash); }
+.menu-group button { width: calc(100% - 16px); margin: 6px 0 0 16px; }
+#messenger-status, #zalo-status { margin: 0; }
+#messenger-status[data-state="error"], #zalo-status[data-state="error"] { color: var(--error); font-weight: 650; }
 .feature-menu[hidden], .feature-header[hidden] { display: none; }
 .menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 58px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 0; background: var(--panel); color: var(--ink); cursor: pointer; font: inherit; text-align: left; }
 .menu-item:hover { border-color: var(--banana-border); background: var(--banana-wash); }
 .menu-text { display: grid; flex: 1; gap: 2px; min-width: 0; }
 .menu-text strong { font-size: 13px; font-weight: 700; }
 .menu-text small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.menu-icon { flex: none; width: 28px; height: 28px; }
 .menu-chevron { flex: none; color: var(--muted); font-size: 20px; line-height: 1; }
 .feature-header { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .feature-header h2 { margin: 0; font-size: 14px; }
@@ -201,9 +213,9 @@ textarea::selection { background: var(--banana-wash); color: var(--ink); }
 .secondary-button:hover { background: var(--panel-hover); }
 .secondary-button:disabled, .campaign-apply:disabled { cursor: wait; opacity: .65; }
 .ads-local-note { margin: 0 0 8px; padding: 8px; border: 1px solid var(--line); background: var(--banana-wash); color: var(--muted); font-size: 12px; line-height: 1.4; }
-#ads-status { min-height: 18px; margin: 0 0 7px; color: var(--leaf); font-size: 12px; }
-#ads-status[data-state="error"] { color: var(--error); }
-#ads-status[data-state="info"], #ads-status[data-state="loading"] { color: var(--muted); }
+#ads-status, #tiktok-status { min-height: 18px; margin: 0 0 7px; color: var(--leaf); font-size: 12px; }
+#ads-status[data-state="error"], #tiktok-status[data-state="error"] { color: var(--error); }
+#ads-status[data-state="info"], #ads-status[data-state="loading"], #tiktok-status[data-state="info"], #tiktok-status[data-state="loading"] { color: var(--muted); }
 .ads-table-scroll { max-height: 430px; overflow: auto; padding: 8px; border: 1px solid var(--line); background: var(--panel); scrollbar-color: var(--scroll-thumb) var(--paper); scrollbar-width: thin; }
 .ads-table-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
 .ads-table-scroll::-webkit-scrollbar-track { background: var(--paper); }
@@ -225,6 +237,13 @@ textarea::selection { background: var(--banana-wash); color: var(--ink); }
 .campaign-reset:hover:not(:disabled) { background: var(--panel-hover); }
 .campaign-reset:disabled { cursor: default; opacity: .5; }
 
+/* TikTok Ads: as many columns as the user has on there; the name and the buttons stay in view. */
+#tiktok-scroll { padding: 0; }
+.tiktok-table { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.tiktok-table th, .tiktok-table td { min-width: 130px; padding: 6px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel); text-align: left; vertical-align: top; }
+.tiktok-table th { color: var(--muted); }
+.tiktok-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; min-width: 190px; }
+.tiktok-table :is(th, td):last-child { position: sticky; right: 0; z-index: 1; min-width: 88px; border-left: 1px solid var(--line); }
 body.ads-expanded .ads-table { width: 100%; }
 body.ads-expanded .ads-table th:first-child,
 body.ads-expanded .ads-table td:first-child { width: 21%; }
@@ -243,7 +262,7 @@ body.ads-expanded .ads-table td:nth-child(7) { width: 10%; }
 body.ads-expanded .ads-table th:last-child,
 body.ads-expanded .ads-table td:last-child { width: 10%; }
 body.ads-expanded .campaign-value { height: 32px; padding: 5px; font-size: 11px; }
-#ads-empty { margin: 0; padding: 13px 10px; border: 1px dashed var(--control-line); color: var(--muted); text-align: center; font-size: 12px; }
+#ads-empty, #tiktok-empty { margin: 0; padding: 13px 10px; border: 1px dashed var(--control-line); color: var(--muted); text-align: center; font-size: 12px; }
 
 #empty { margin: 0; padding: 16px 12px; border: 1px dashed var(--control-line); border-radius: 0; color: var(--muted); text-align: center; font-size: 12px; }
 

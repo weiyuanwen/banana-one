@@ -28,6 +28,7 @@ const selected = new Map(); // customer_id -> customer, kept across pages
 function status(message, kind = "") {
   $("bulk-status").textContent = message;
   $("bulk-status").className = "status " + kind;
+  if (kind) BananaForm.toast(message, kind);
 }
 
 function errorText(error) {
@@ -43,6 +44,7 @@ function errorText(error) {
 }
 
 // ---- Settings ----
+const missingSettings = () => BananaForm.missing(["accountName", "apiBase", "token"].map((name) => form.elements[name]));
 async function loadSettings() {
   const [zalo, crm] = [await BananaZaloSettings.get(), await BananaMessengerSettings.get()];
   settings = { ...zalo, apiBase: crm.apiBase, token: crm.token };
@@ -53,8 +55,10 @@ async function loadSettings() {
 }
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const missing = missingSettings();
+  if (missing) { status(missing, "error"); return; }
   const values = Object.fromEntries(new FormData(form));
-  if (!/^https?:/.test(values.apiBase) || !URL.canParse(values.apiBase)) { status(t("crm.err.invalidApi"), "error"); return; }
+  if (!/^https?:/.test(values.apiBase) || !URL.canParse(values.apiBase)) { BananaForm.markInvalid(form.elements.apiBase); status(t("crm.err.invalidApi"), "error"); return; }
   // The Messenger CRM's own profile name is not this page's to change.
   await BananaMessengerSettings.save({ ...await BananaMessengerSettings.get(), apiBase: values.apiBase, token: values.token });
   await BananaZaloSettings.save(values);
@@ -320,13 +324,13 @@ let confirmed = null;
 $("bulk-send-button").addEventListener("click", async () => {
   if (running) return;
   if (!settings.accountName || !settings.apiBase || !settings.token) {
-    status(t(settings.accountName ? "zalo.notReady" : "zalo.needAccount"), "error");
     $("settings").open = true;
+    status(missingSettings() || t("zalo.notReady"), "error"); // filled in but not saved yet
     return;
   }
   let message;
   try { message = await composed(); } catch { status(t("crm.bulk.imageError"), "error"); return; }
-  if (!message.key) { status(t("crm.sendEmpty"), "error"); $("message-text").focus(); return; }
+  if (!message.key) { BananaForm.markInvalid($("message-text")); status(t("crm.sendEmpty"), "error"); $("message-text").focus(); return; }
   reportShown = false;
   sentToday = await BananaZaloSettings.sentToday();
   if (!leftToday()) { status(t("zalo.limitReached", { limit: settings.dailyLimit }), "error"); renderSend(); return; }

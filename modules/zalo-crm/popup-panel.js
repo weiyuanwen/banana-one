@@ -7,7 +7,7 @@
     const { apiBase, token } = await BananaMessengerSettings.get();
     const ready = accountName && apiBase && token;
     statusText.textContent = ready ? BananaI18n.t("zalo.ready", { account: accountName }) : BananaI18n.t("zalo.notConfigured");
-    statusText.dataset.state = ready ? "success" : "info";
+    statusText.dataset.state = ready ? "success" : "error";
   }
 
   document.querySelector("#open-zalo-dashboard").addEventListener("click", async () => {

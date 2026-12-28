@@ -287,11 +287,32 @@ try {
   await call('Page.reload', {}, popup);
   await new Promise((done) => setTimeout(done, 600));
   const shell = await evaluate(popup, `(() => {
-    const items = [...document.querySelectorAll('.menu-item')];
+    const items = [...document.querySelectorAll('.menu-item[data-panel]')];
+    const listed = () => items.filter((item) => item.checkVisibility()).map((item) => item.id).join();
+    const submenus = [listed()];
+    for (const id of ['facebook', 'zalo', 'tiktok']) { document.querySelector('#group-' + id + ' summary').click(); submenus.push(listed()); }
     const menu = document.querySelector('#feature-menu');
     const visible = () => [...document.querySelectorAll('.tab-panel')].filter((panel) => !panel.hidden).map((panel) => panel.id);
     const result = { noPassword: !document.querySelector('input[type=password]') && getComputedStyle(menu).display !== 'none', items: items.map((item) => item.id), menu: !menu.hidden, initial: visible() };
-    items.at(-1).click();
+    // An allowable page that is not allowed yet shows the notice above the menu and inside every feature.
+    const access = document.querySelector('.site-access');
+    const shown = () => getComputedStyle(access).display !== 'none';
+    const supported = document.body.classList.contains('site-supported');
+    document.body.classList.remove('site-supported');
+    const notice = [shown()];
+    document.body.classList.add('site-supported');
+    notice.push(shown() && access.getBoundingClientRect().bottom <= menu.getBoundingClientRect().top);
+    document.querySelector('#group-zalo summary').click();
+    document.querySelector('#menu-zalo').click();
+    notice.push(shown());
+    document.querySelector('#back-button').click();
+    document.body.classList.add('site-authorized');
+    notice.push(shown());
+    document.body.classList.remove('site-authorized');
+    document.body.classList.toggle('site-supported', supported);
+    result.notice = notice.join();
+    document.querySelector('#menu-zalo').click();
+    result.submenus = submenus.join(' | ');
     Object.assign(result, { opened: visible(), menuAfterOpen: !menu.hidden, title: document.querySelector('#feature-title').textContent, focus: document.activeElement.id });
     document.querySelector('#back-button').click();
     Object.assign(result, { back: visible(), menuAfterBack: !menu.hidden, focusBack: document.activeElement.id });
@@ -305,12 +326,12 @@ try {
     result.escape = visible();
     return result;
   })()`);
-  if (!shell.noPassword || shell.items.length !== 4 || !shell.menu || shell.initial.length || shell.opened.join() !== 'zalo-panel' || shell.menuAfterOpen
-    || !shell.title || shell.focus !== 'back-button' || shell.back.length || !shell.menuAfterBack || shell.focusBack !== shell.items.at(-1) || shell.escape.length
-    || !shell.siteAccessBefore || shell.siteAccessAuthorized) {
+  if (!shell.noPassword || shell.items.length !== 5 || !shell.menu || shell.initial.length || shell.opened.join() !== 'zalo-panel' || shell.menuAfterOpen
+    || !shell.title || shell.focus !== 'back-button' || shell.back.length || !shell.menuAfterBack || shell.focusBack !== 'menu-zalo' || shell.submenus !== 'menu-basic | menu-ads,menu-messenger,menu-basic | menu-zalo,menu-basic | menu-tiktok,menu-basic' || shell.escape.length
+    || shell.notice !== 'false,true,true,false' || !shell.siteAccessBefore || shell.siteAccessAuthorized) {
     throw Error('Popup menu failed: ' + JSON.stringify(shell));
   }
-  console.log('Popup menu:', shell.items.join(', '), '- opens one feature, Back and Escape return to the menu; site access hidden once allowed');
+  console.log('Popup menu:', shell.items.join(', '), '- opens one feature, Back and Escape return to the menu; site access shown above the menu until allowed');
   const english = await evaluate(popup, `(async () => {
     const rawKeys = [...document.querySelectorAll('body *')].filter((el) => !el.children.length && /^[a-z]+(\\.[a-zA-Z]+)+$/.test(el.textContent.trim())).map((el) => el.textContent.trim());
     const initial = document.querySelector('#menu-basic strong').textContent;
@@ -327,10 +348,10 @@ try {
     throw Error('Language switch failed: ' + JSON.stringify(english));
   }
   console.log('Language: starts in English; popup switches to VI and back, and remembers it');
-  const scope = await evaluate(popup, `['https://www.facebook.com/messages/t/', 'https://chat.zalo.me/', 'https://zalo.me/', 'https://example.com/', 'https://evilfacebook.com/', 'http://www.facebook.com/']
+  const scope = await evaluate(popup, `['https://www.facebook.com/messages/t/', 'https://chat.zalo.me/', 'https://zalo.me/', 'https://ads.tiktok.com/i18n/manage/campaign', 'https://www.tiktok.com/', 'https://example.com/', 'https://evilfacebook.com/', 'http://www.facebook.com/']
     .map((url) => !!BananaSites.siteForUrl(url))`);
-  if (JSON.stringify(scope) !== '[true,true,true,false,false,false]') throw Error('Site scope is not Facebook/Zalo only: ' + JSON.stringify(scope));
-  console.log('Site scope: Facebook and Zalo only');
+  if (JSON.stringify(scope) !== '[true,true,true,true,false,false,false,false]') throw Error('Site scope is wrong: ' + JSON.stringify(scope));
+  console.log('Site scope: Facebook, Zalo and TikTok Ads only');
   const legacy = await evaluate(popup, `chrome.storage.local.set({[BananaSites.KEY]: ['https://example.com']})
     .then(() => BananaSites.reconcile()).then(() => BananaSites.list())`);
   if (legacy.length) throw Error('Legacy non-Facebook site kept: ' + JSON.stringify(legacy));
@@ -1105,7 +1126,7 @@ try {
   await new Promise((done) => setTimeout(done, 200));
   const hitsBeforeNoAccount = conversationHits.length;
   const noAccount = await evaluate(dashboard, `document.querySelector('#bulk-single-status').textContent`);
-  if (!noAccount.includes('tên profile') || conversationHits.length !== hitsBeforeNoAccount) {
+  if (!noAccount.includes('Chưa nhập: Tên profile') || conversationHits.length !== hitsBeforeNoAccount) {
     throw Error('Empty account name did not block single-link send: ' + JSON.stringify(noAccount));
   }
   console.log('Bulk tab: an empty account-name field blocks a single-link send');

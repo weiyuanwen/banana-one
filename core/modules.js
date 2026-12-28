@@ -26,6 +26,10 @@
     {
       id: "zalo-crm",
       content: ["modules/zalo-crm/content/sender.js"]
+    },
+    {
+      id: "tiktok-ads",
+      content: ["modules/tiktok-ads/content/table-editor.js"]
     }
   ];
 

@@ -1,10 +1,10 @@
 BananaI18n.add({
   vi: {
-    "crm.menuTitle": "Messenger CRM",
+    "crm.menuTitle": "Messenger Sales",
     "crm.menuDesc": "Lưu danh sách khách đã nhắn tin vào CRM",
-    "crm.notConfigured": "Chưa cấu hình. Mở Messenger CRM để nhập địa chỉ API, token và tên profile.",
+    "crm.notConfigured": "Chưa cấu hình. Mở Messenger Sales để nhập địa chỉ API, token và tên profile.",
     "crm.syncing": "Đồng bộ khách của “{account}” về {host}.",
-    "crm.open": "Mở Messenger CRM",
+    "crm.open": "Mở Messenger Sales",
     "crm.privacyNote": "Chỉ gửi tên khách, Messenger ID, link hội thoại và mốc tin nhắn cuối tới backend bạn cấu hình. Không đọc nội dung tin nhắn.",
 
     "crm.disconnected": "Chưa kết nối",
@@ -165,7 +165,6 @@ BananaI18n.add({
     "crm.sendOpening": "Đang mở hội thoại với {name}…",
     "crm.sendDone": "Đã gửi tin nhắn tới {name}.",
     "crm.sendFailed": "Chưa gửi được. Mở hội thoại và kiểm tra ô soạn tin nhắn.",
-    "crm.needAccount": "Nhập tên profile Facebook cần xác nhận.",
     "crm.checkingProfile": "Đang kiểm tra profile Facebook…",
     "crm.scanningList": "Đang quét danh sách hội thoại…",
     "crm.noConversations": "Không tìm thấy hội thoại nào đang tải trong danh sách.",
@@ -179,11 +178,11 @@ BananaI18n.add({
     "crm.progress": "Đang cuộn và quét… {count} khách · đã lưu {saved} vào CRM"
   },
   en: {
-    "crm.menuTitle": "Messenger CRM",
+    "crm.menuTitle": "Messenger Sales",
     "crm.menuDesc": "Save the people who messaged you to your CRM",
-    "crm.notConfigured": "Not set up yet. Open Messenger CRM to enter the API address, token and profile name.",
+    "crm.notConfigured": "Not set up yet. Open Messenger Sales to enter the API address, token and profile name.",
     "crm.syncing": "Syncing contacts of “{account}” to {host}.",
-    "crm.open": "Open Messenger CRM",
+    "crm.open": "Open Messenger Sales",
     "crm.privacyNote": "Only contact names, Messenger IDs, conversation links and last-message times are sent to the backend you configure. Message content is never read.",
 
     "crm.disconnected": "Not connected",
@@ -344,7 +343,6 @@ BananaI18n.add({
     "crm.sendOpening": "Opening the conversation with {name}…",
     "crm.sendDone": "Message sent to {name}.",
     "crm.sendFailed": "Not sent. Open the conversation and check the message box.",
-    "crm.needAccount": "Enter the Facebook profile name to confirm.",
     "crm.checkingProfile": "Checking the Facebook profile…",
     "crm.scanningList": "Scanning the conversation list…",
     "crm.noConversations": "No loaded conversations were found in the list.",

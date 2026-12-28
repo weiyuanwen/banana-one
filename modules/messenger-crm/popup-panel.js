@@ -8,7 +8,7 @@
     const settings = await BananaMessengerSettings.get().catch(() => null);
     if (!settings || !BananaMessengerSettings.isComplete(settings)) {
       statusText.textContent = BananaI18n.t("crm.notConfigured");
-      statusText.dataset.state = "info";
+      statusText.dataset.state = "error";
       return;
     }
     let host = settings.apiBase;

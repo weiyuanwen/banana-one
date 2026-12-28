@@ -1,7 +1,7 @@
 (() => {
   const COUNT_KEY = "banana.appliedEdits.v1";
   const RULES_KEY = "tamplebanana.rules.v1";
-  const ADS_KEY = "tamplebanana.ads.overrides.v1";
+  const OVERRIDE_KEYS = { ads: "tamplebanana.ads.overrides.v1", tiktok: "banana.tiktok.overrides.v1" };
   const LIMIT = 30;
   let pending = Promise.resolve();
 
@@ -23,7 +23,7 @@
 
   function save(kind, item) {
     return enqueue(async () => {
-      const key = kind === "rule" ? RULES_KEY : ADS_KEY;
+      const key = kind === "rule" ? RULES_KEY : OVERRIDE_KEYS[kind];
       const data = await chrome.storage.local.get([COUNT_KEY, key]);
       const count = countFrom(data[COUNT_KEY]);
       if (count >= LIMIT) return { ok: false, error: "edit-limit", remaining: 0 };

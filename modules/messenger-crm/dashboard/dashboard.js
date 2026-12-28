@@ -39,6 +39,15 @@ function setConnection(key) {
 function status(message, kind) {
   statusBox.textContent = message;
   statusBox.className = "status " + (kind || "");
+  if (kind) BananaForm.toast(message, kind); // the box is out of sight on the other tabs
+}
+
+// Opens the connection settings with the empty fields marked. True when something is missing.
+function connectionMissing() {
+  if (apiBaseInput.value.trim() && tokenInput.value.trim()) return false;
+  showTab("settings");
+  status(BananaForm.missing([apiBaseInput, tokenInput]), "error");
+  return true;
 }
 
 function showTab(name) {
@@ -147,7 +156,7 @@ function renderContacts() {
     input.disabled = send.disabled = Boolean(contact.blocked_at); // a blocked contact is never messaged again
     send.addEventListener("click", async () => {
       const text = input.value.trim();
-      if (!text) { status(t("crm.sendEmpty"), "error"); input.focus(); return; }
+      if (!text) { BananaForm.markInvalid(input); status(t("crm.sendEmpty"), "error"); input.focus(); return; }
       send.disabled = true;
       status(t("crm.sendOpening", { name: contact.contact_name }));
       const settings = formSettings();
@@ -224,8 +233,8 @@ async function ensureScanner(tab) {
 async function scanAndSync() {
   const settings = formSettings();
   const accountName = settings.accountName;
-  if (!accountName) { status(t("crm.needAccount"), "error"); accountInput.focus(); return; }
-  if (!settings.apiBase || !settings.token) { status(t("crm.err.notConfigured"), "error"); showTab("settings"); return; }
+  if (!accountName) { status(BananaForm.missing([accountInput]), "error"); return; }
+  if (connectionMissing()) return;
   scanButton.disabled = true;
   stopButton.hidden = false;
   stopButton.disabled = false;
@@ -285,9 +294,10 @@ document.querySelector("#settings-tab").addEventListener("click", () => showTab(
 document.querySelector("#scan-button").addEventListener("click", scanAndSync);
 stopButton.addEventListener("click", stopScan);
 document.querySelector("#save-settings").addEventListener("click", async () => {
+  if (connectionMissing()) return;
   const settings = formSettings();
   try { new URL(settings.apiBase); }
-  catch { status(t("crm.err.invalidApi"), "error"); return; }
+  catch { BananaForm.markInvalid(apiBaseInput); status(t("crm.err.invalidApi"), "error"); return; }
   await BananaMessengerSettings.save(settings);
   setConnection("crm.settingsJustSaved");
   status(t("crm.savedCheck"), "success");

@@ -5,6 +5,7 @@ importScripts(
   "../core/edit-limit.js",
   "../modules/text-editor/background.js",
   "../modules/fb-ads/background.js",
+  "../modules/tiktok-ads/background.js",
   "../modules/messenger-crm/services/settings.js",
   "../modules/messenger-crm/services/crm-api.js",
   "../modules/messenger-crm/background.js"

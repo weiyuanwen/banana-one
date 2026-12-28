@@ -35,6 +35,7 @@ async function refreshSiteAccess() {
   const tab = await currentTab();
   currentSite = BananaSites.siteForUrl(tab?.url);
   siteAuthorized = await BananaSites.contains(currentSite);
+  document.body.classList.toggle("site-supported", Boolean(currentSite));
   document.body.classList.toggle("site-authorized", siteAuthorized);
   siteAccessButton.disabled = !currentSite;
   siteAccessButton.textContent = t(siteAuthorized ? "site.revoke" : "site.allow");

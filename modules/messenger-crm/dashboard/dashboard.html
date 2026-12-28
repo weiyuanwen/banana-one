@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Messenger CRM · Banana One</title>
+  <title>Messenger Sales · Banana One</title>
   <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#" aria-label="Banana One Messenger CRM">
+    <a class="brand" href="#" aria-label="Banana One Messenger Sales">
       <img class="brand-mark" src="../../../icons/banana-one.svg" alt="">
-      <span><strong>Banana One</strong><small>MESSENGER CRM</small></span>
+      <span><strong>Banana One</strong><small>MESSENGER SALES</small></span>
     </a>
     <div class="topbar-right">
       <div class="connection" id="connection-state"><span class="dot"></span><span data-i18n="crm.disconnected">Chưa kết nối</span></div>
@@ -55,7 +55,7 @@
         <div class="section-heading"><span class="step">01</span><div><h2 data-i18n="crm.apiHeading">API CRM</h2><p data-i18n="crm.apiSub"></p></div></div>
         <label class="field"><span data-i18n="crm.apiBase">Địa chỉ API backend</span><input id="api-base" data-i18n-placeholder="crm.apiBasePlaceholder" autocomplete="url"></label>
         <label class="field"><span data-i18n="crm.token">API token</span><input id="api-token" type="password" data-i18n-placeholder="crm.tokenPlaceholder" autocomplete="off"></label>
-        <button class="button secondary" id="save-settings" data-i18n="crm.save">Lưu cấu hình</button>
+        <button class="button primary" id="save-settings" data-i18n="crm.save">Lưu cấu hình</button>
         <p class="hint" data-i18n="crm.tokenHint"></p>
         <label class="check-field"><input id="open-on-startup" type="checkbox"><span data-i18n="crm.openOnStartup">Tự mở Messenger và quét 250 khách mới nhất khi mở Chrome</span></label>
         <p class="hint" data-i18n="crm.openOnStartupHint"></p>
@@ -160,6 +160,7 @@
   <script src="../services/settings.js"></script>
   <script src="../services/crm-api.js"></script>
   <script src="../i18n.js"></script>
+  <script src="../../../core/form.js"></script>
   <script src="dashboard.js"></script>
   <script src="bulk-send.js"></script>
 </body>

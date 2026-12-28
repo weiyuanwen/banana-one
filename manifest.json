@@ -3,7 +3,7 @@
   "name": "Banana One – Facebook & Zalo Business Toolkit",
   "short_name": "Banana One",
   "version": "1.4.0",
-  "description": "Sales and advertising tools for Facebook and Zalo: edit page text and Ads display, message Messenger and Zalo customers.",
+  "description": "Sales and advertising tools for Facebook, Zalo and TikTok Ads: edit page text and ads display, message Messenger and Zalo customers.",
   "permissions": [
     "activeTab",
     "scripting",
@@ -11,7 +11,8 @@
   ],
   "optional_host_permissions": [
     "https://*.facebook.com/*",
-    "https://*.zalo.me/*"
+    "https://*.zalo.me/*",
+    "https://ads.tiktok.com/*"
   ],
   "icons": {
     "16": "icons/banana-16.png",
