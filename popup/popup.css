@@ -74,6 +74,9 @@ body:not(.site-authorized) .tab-panel:not([data-site-independent]) { display: no
 
 .feature-menu { display: grid; gap: 6px; }
 .menu-group summary { list-style: none; }
+.menu-group[data-locked] summary { cursor: not-allowed; border-color: var(--line); background: var(--panel-hover); }
+.menu-group[data-locked] :is(.menu-icon, strong) { opacity: .5; }
+.menu-lock { flex: none; color: var(--muted); }
 .menu-group summary::-webkit-details-marker { display: none; }
 .menu-group summary .menu-chevron { transition: transform 120ms ease; }
 .menu-group[open] summary .menu-chevron { transform: rotate(90deg); }

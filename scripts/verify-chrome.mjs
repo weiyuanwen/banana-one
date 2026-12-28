@@ -289,7 +289,7 @@ try {
   const shell = await evaluate(popup, `(() => {
     const items = [...document.querySelectorAll('.menu-item[data-panel]')];
     const listed = () => items.filter((item) => item.checkVisibility()).map((item) => item.id).join();
-    const submenus = [listed()];
+    const submenus = [listed()]; // TikTok is locked: clicking it opens nothing
     for (const id of ['facebook', 'zalo', 'tiktok']) { document.querySelector('#group-' + id + ' summary').click(); submenus.push(listed()); }
     const menu = document.querySelector('#feature-menu');
     const visible = () => [...document.querySelectorAll('.tab-panel')].filter((panel) => !panel.hidden).map((panel) => panel.id);
@@ -302,7 +302,7 @@ try {
     const notice = [shown()];
     document.body.classList.add('site-supported');
     notice.push(shown() && access.getBoundingClientRect().bottom <= menu.getBoundingClientRect().top);
-    document.querySelector('#group-zalo summary').click();
+    document.querySelector('#group-zalo').open = true;
     document.querySelector('#menu-zalo').click();
     notice.push(shown());
     document.querySelector('#back-button').click();
@@ -327,7 +327,7 @@ try {
     return result;
   })()`);
   if (!shell.noPassword || shell.items.length !== 5 || !shell.menu || shell.initial.length || shell.opened.join() !== 'zalo-panel' || shell.menuAfterOpen
-    || !shell.title || shell.focus !== 'back-button' || shell.back.length || !shell.menuAfterBack || shell.focusBack !== 'menu-zalo' || shell.submenus !== 'menu-basic | menu-ads,menu-messenger,menu-basic | menu-zalo,menu-basic | menu-tiktok,menu-basic' || shell.escape.length
+    || !shell.title || shell.focus !== 'back-button' || shell.back.length || !shell.menuAfterBack || shell.focusBack !== 'menu-zalo' || shell.submenus !== 'menu-basic | menu-ads,menu-messenger,menu-basic | menu-zalo,menu-basic | menu-zalo,menu-basic' || shell.escape.length
     || shell.notice !== 'false,true,true,false' || !shell.siteAccessBefore || shell.siteAccessAuthorized) {
     throw Error('Popup menu failed: ' + JSON.stringify(shell));
   }

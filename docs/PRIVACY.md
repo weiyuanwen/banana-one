@@ -1,6 +1,6 @@
 # Banana One Privacy Policy
 
-Effective December 27, 2026
+Effective December 28, 2026
 
 Banana One is a set of sales and advertising tools for businesses on Facebook, Zalo and TikTok Ads. It lets you replace text displayed on Facebook, Zalo and TikTok Ads pages in your own browser, adjust the local display of visible campaign fields in Meta Ads Manager and TikTok Ads Manager, save the list of people who messaged your Facebook Page or profile to a CRM backend that you configure, and send a message you write to contacts you choose from that list.
 

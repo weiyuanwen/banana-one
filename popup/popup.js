@@ -107,6 +107,9 @@ function registerPanel(entry) {
   entry.item.addEventListener("click", () => openPanel(entry.name));
 }
 
+for (const summary of document.querySelectorAll(".menu-group[data-locked] summary")) {
+  summary.addEventListener("click", (event) => event.preventDefault());
+}
 backButton.addEventListener("click", showMenu);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || !activePanel || event.target.closest?.("input, textarea")) return;
