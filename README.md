@@ -41,9 +41,9 @@ The **Zalo CRM** item opens a page that messages past customers (at least one de
 
 1. Open `chat.zalo.me`, sign in, open the popup and choose **Allow this site**.
 2. Open **Zalo CRM** → **Settings**: enter the Zalo account name exactly as Zalo Web shows it, the API address and token (shared with Messenger CRM), and the pauses, daily limit and waiting times.
-3. Choose customers, write the message, send and confirm. Keep the page open while it runs.
+3. Choose customers (search by name or phone number), write the message, send and confirm. Keep the page open while it runs.
 
-Each customer's Zalo name, avatar link and result are saved to the backend; numbers that are not on Zalo or do not accept messages are marked blocked and not listed again. The backend must implement `GET /zalo/contacts` and `POST /zalo/contacts/{customer}/profile`, `/mark-sent` and `/mark-blocked`. Check with `node scripts/verify-zalo.mjs`.
+Each customer's Zalo name, avatar link and result are saved to the backend; numbers that are not on Zalo or do not accept messages are marked blocked and not listed again. The backend must implement `GET /zalo/contacts` (with `search`) and `POST /zalo/contacts/{customer}/profile`, `/mark-sent` and `/mark-blocked`. Check with `node scripts/verify-zalo.mjs`.
 
 Basic and FB Ads share a limit of 30 successful Apply actions. The count starts with the first save in this version and is stored locally in Chrome. Removing an edit or resetting a campaign does not reset the count. After the limit is reached, new edits are blocked and the extension displays an error. Existing saved edits can still be removed.
 

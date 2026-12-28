@@ -4,10 +4,11 @@
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
   });
 
-  function list(settings, { page = 1, perPage = 20, messageKey, weeks } = {}) {
+  function list(settings, { page = 1, perPage = 20, messageKey, weeks, search } = {}) {
     const query = new URLSearchParams({ page: String(page), per_page: String(perPage) });
     if (messageKey) query.set("message_key", messageKey);
     if (weeks) query.set("last_order_weeks", weeks);
+    if (search) query.set("search", search); // name or phone number
     return BananaCrmApi.request(settings, "/zalo/contacts?" + query);
   }
 

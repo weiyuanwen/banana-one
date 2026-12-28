@@ -76,8 +76,15 @@ bulkPeriod.addEventListener("change", () => {
   clearSelection();
   if (!running) loadBulkContacts(1);
 });
+// Searching keeps the ticks, so people found one after another can be sent to together.
+const bulkSearch = $bulk("search");
+let searchTimer;
+bulkSearch.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { if (!running) loadBulkContacts(1); }, 350);
+});
 // What every list request of this tab has in common, so that a run draws from exactly the list on screen.
-const listOptions = () => ({ listUrl: bulkListUrlInput.value.trim(), weeks: bulkPeriod.value });
+const listOptions = () => ({ listUrl: bulkListUrlInput.value.trim(), weeks: bulkPeriod.value, search: bulkSearch.value.trim() });
 
 // Identifies a message by its text and image. The CRM keeps the key of each contact's last message, so a contact is
 // never sent the same message twice in a row. Undefined while nothing is composed: only never-messaged contacts are listed.
@@ -110,7 +117,8 @@ async function explainEmptyList() {
   try {
     const settings = await bulkSettings();
     const { total } = await BananaCrmApi.listUnsent(settings, { perPage: 1, ...listOptions(), includeSent: true });
-    if (!total && bulkPeriod.value) bulkStatus(t("crm.bulk.nobodyInPeriod"), "error");
+    if (bulkSearch.value.trim()) bulkStatus(t("crm.bulk.notFound"));
+    else if (!total && bulkPeriod.value) bulkStatus(t("crm.bulk.nobodyInPeriod"), "error");
     else if (total) bulkStatus(t("crm.bulk.allSent", { count: total, account: settings.accountName }), "success");
     else bulkStatus(t("crm.bulk.nobodySaved", { account: settings.accountName }), "error");
   } catch (error) {
@@ -214,12 +222,16 @@ function bulkStatus(message, kind) {
 // Named loadBulkContacts (not loadContacts): classic scripts share one global scope, and a same-named top-level
 // function here would silently overwrite dashboard.js's own loadContacts. Exported below as BananaBulkSend.loadContacts.
 // Settings read straight from storage (not the scan tab's form) since this tab has no settings fields of its own.
+let bulkLoadId = 0;
 async function loadBulkContacts(page) {
+  clearTimeout(searchTimer);
+  const id = ++bulkLoadId;
   try {
     const settings = await bulkSettings();
     if (!BananaMessengerSettings.isComplete(settings)) throw new Error("bulk-not-configured");
     bulkPrevButton.disabled = bulkNextButton.disabled = true;
     const result = await BananaCrmApi.listUnsent(settings, { page, perPage: PER_PAGE, ...listOptions(), messageKey: await composedMessageKey() });
+    if (id !== bulkLoadId) return; // a newer request owns the list
     bulkContacts = result.data.filter((contact) => !contact.blocked_at); // a custom list API may still return blocked ones
     bulkCurrentPage = result.current_page;
     bulkLastPage = Math.max(1, result.last_page);
@@ -229,6 +241,7 @@ async function loadBulkContacts(page) {
     if (listErrorShown) bulkStatus("");
     return true;
   } catch (error) {
+    if (id !== bulkLoadId) return;
     if (!runWarningShown) {
       bulkStatus(errorMessage(error), "error");
       listErrorShown = true;
@@ -248,7 +261,7 @@ function renderBulkContacts() {
     row.className = "empty";
     const cell = document.createElement("td");
     cell.colSpan = 3;
-    cell.textContent = t("crm.bulk.empty");
+    cell.textContent = t(bulkSearch.value.trim() ? "crm.bulk.notFound" : "crm.bulk.empty");
     row.append(cell);
     bulkContactsBody.append(row);
     renderSelection();

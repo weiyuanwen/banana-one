@@ -22,6 +22,7 @@ let running = false;
 let stopRequested = false;
 let reportShown = false; // a run's failure report must not be replaced by a list error
 let loadId = 0;
+let searchTimer;
 const selected = new Map(); // customer_id -> customer, kept across pages
 
 function status(message, kind = "") {
@@ -93,10 +94,14 @@ async function renderPreview() {
 }
 
 // ---- Customers ----
+// The list on screen and the run that sends to its first customers use the same filters.
+const filters = () => ({ weeks: $("period").value, search: $("search").value.trim() });
+const emptyText = () => t($("search").value.trim() ? "crm.bulk.notFound" : "zalo.empty");
 async function loadCustomers(wanted) {
+  clearTimeout(searchTimer);
   const id = ++loadId;
   try {
-    const result = await BananaZaloApi.list(settings, { page: wanted, perPage: PER_PAGE, messageKey: (await composed()).key, weeks: $("period").value });
+    const result = await BananaZaloApi.list(settings, { page: wanted, perPage: PER_PAGE, messageKey: (await composed()).key, ...filters() });
     if (id !== loadId) return false; // a newer request owns the list
     customers = result.data;
     page = result.current_page;
@@ -130,7 +135,7 @@ function renderCustomers() {
     return row;
   }));
   if (!customers.length) {
-    const cell = Object.assign(document.createElement("td"), { colSpan: 4, textContent: t("zalo.empty") });
+    const cell = Object.assign(document.createElement("td"), { colSpan: 4, textContent: emptyText() });
     const row = Object.assign(document.createElement("tr"), { className: "empty" });
     row.append(cell);
     $("customers").append(row);
@@ -165,10 +170,10 @@ const wantedCount = () => selected.size || Math.min(total, Math.max(1, Math.floo
 const targetCount = () => Math.min(wantedCount(), leftToday());
 
 // The first customers of the list, fetched in full before sending starts: the list shrinks while a run is on.
-async function fetchFirst(count, key, weeks) {
+async function fetchFirst(count, key, listFilters) {
   const found = new Map();
   for (let next = 1; found.size < count; next++) {
-    const result = await BananaZaloApi.list(settings, { page: next, perPage: 100, messageKey: key, weeks });
+    const result = await BananaZaloApi.list(settings, { page: next, perPage: 100, messageKey: key, ...listFilters });
     for (const customer of result.data) found.set(customer.customer_id, customer);
     if (next >= result.last_page) break;
   }
@@ -206,7 +211,7 @@ async function retry(action) {
 }
 
 // ---- The run ----
-async function run({ text, image, key, contacts, count, weeks }) {
+async function run({ text, image, key, contacts, count, listFilters }) {
   if (running) return;
   running = true;
   stopRequested = reportShown = false;
@@ -231,7 +236,7 @@ async function run({ text, image, key, contacts, count, weeks }) {
   };
   try {
     progress(0);
-    queue = contacts.length ? contacts.filter((customer) => customer.last_sent_message_key !== key) : await fetchFirst(count, key, weeks);
+    queue = contacts.length ? contacts.filter((customer) => customer.last_sent_message_key !== key) : await fetchFirst(count, key, listFilters);
     for (const customer of contacts) if (!queue.includes(customer)) fail(t("crm.bulk.sameMessage", { name: customer.name }));
     queue = queue.slice(0, leftToday());
     if (!queue.length) { report(t(leftToday() ? "zalo.noneLeft" : "zalo.limitReached", { limit: settings.dailyLimit }), "error"); return; }
@@ -328,7 +333,7 @@ $("bulk-send-button").addEventListener("click", async () => {
   // Who can get this message depends on what was just typed: count from a fresh list.
   if (!selected.size && !await loadCustomers(1)) return;
   const count = targetCount();
-  if (!count) { status(t("zalo.empty"), "error"); return; }
+  if (!count) { status(emptyText(), "error"); return; }
   status("");
   const seconds = count * (settings.sendSeconds + 6) + (count - 1) * (settings.delayMin + settings.delayMax) / 2;
   const rows = [
@@ -341,7 +346,7 @@ $("bulk-send-button").addEventListener("click", async () => {
   $("confirm-list").replaceChildren(...rows.flatMap(([key, value]) => [
     Object.assign(document.createElement("dt"), { textContent: t(key) }), Object.assign(document.createElement("dd"), { textContent: value })
   ]));
-  confirmed = { ...message, contacts: [...selected.values()], count, weeks: $("period").value };
+  confirmed = { ...message, contacts: [...selected.values()], count, listFilters: filters() };
   $("bulk-confirm").returnValue = "";
   $("bulk-confirm").showModal();
 });
@@ -356,9 +361,14 @@ $("stop-button").addEventListener("click", () => {
 });
 $("load-button").addEventListener("click", async () => {
   reportShown = false;
-  if (await loadCustomers(1)) status(total ? t("crm.bulk.listLoaded", { count: total }) : t("zalo.empty"), total ? "success" : "");
+  if (await loadCustomers(1)) status(total ? t("crm.bulk.listLoaded", { count: total }) : emptyText(), total ? "success" : "");
 });
 $("period").addEventListener("change", () => { selected.clear(); if (!running) void loadCustomers(1); });
+// Searching keeps the ticks, so people found one after another can be sent to together.
+$("search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { if (!running) void loadCustomers(1); }, 350);
+});
 $("prev-page").addEventListener("click", () => loadCustomers(page - 1));
 $("next-page").addEventListener("click", () => loadCustomers(page + 1));
 $("customers").addEventListener("change", (event) => { select(event.target, event.target.checked); renderSend(); });

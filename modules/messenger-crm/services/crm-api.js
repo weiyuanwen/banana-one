@@ -31,7 +31,7 @@
   }
 
   // listUrl: a full URL to use instead of the CRM's own contact list (same token, same response shape); it keeps its query.
-  async function listUnsent(settings, { page = 1, perPage = 20, since, until, listUrl, includeSent = false, messageKey, weeks } = {}) {
+  async function listUnsent(settings, { page = 1, perPage = 20, since, until, listUrl, includeSent = false, messageKey, weeks, search } = {}) {
     const base = listUrl || settings.apiBase + "/messenger/contacts";
     if (listUrl && !(URL.canParse(listUrl) && /^https?:/i.test(listUrl))) throw new Error("list-url-invalid");
     const url = new URL(base);
@@ -40,6 +40,7 @@
     if (includeSent) query.delete("unsent_only");
     if (messageKey) query.set("message_key", messageKey);
     if (weeks) query.set("last_message_weeks", weeks); // full weeks since the last message, "4-12"
+    if (search) query.set("search", search); // name, phone number or conversation link
     if (since) query.set("last_message_from", since);
     if (until) query.set("last_message_to", until);
     return request(settings, url.href);

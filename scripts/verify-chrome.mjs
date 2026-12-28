@@ -845,6 +845,23 @@ try {
   await setPeriod('');
   if (periodLists.length < 3 || !periodLists.every((item) => item.url.includes('last_message_weeks=4-12'))) throw Error('Period filter failed: ' + JSON.stringify(periodLists));
   console.log('Bulk tab: the last-message period filters the list and the run');
+  // Typing in the search box filters the list by itself, and a run without ticks draws from that same search.
+  const link = 'https://www.facebook.com/messages/t/111';
+  const setSearch = (value) => evaluate(dashboard, `(document.querySelector('#bulk-search').value = '${value}', document.querySelector('#bulk-search').dispatchEvent(new Event('input')), true)`);
+  const unsentSince = (from) => crmRequests.slice(from).filter((item) => item.method === 'GET' && item.url.includes('unsent_only=1'));
+  sentIds.clear();
+  await new Promise((done) => setTimeout(done, 500)); // the reload after clearing the period must not count here
+  const beforeSearch = crmRequests.length;
+  await setSearch(link);
+  const typed = await pollUntil(() => unsentSince(beforeSearch).length, (count) => count > 0, 30);
+  await bulkScenario({});
+  const searches = unsentSince(beforeSearch);
+  await setSearch('');
+  await new Promise((done) => setTimeout(done, 700));
+  if (!typed || searches.length < 3 || !searches.every((item) => new URL(item.url, 'http://x').searchParams.get('search') === link) || unsentSince(0).at(-1).url.includes('search=')) {
+    throw Error('Bulk search failed: ' + JSON.stringify(searches));
+  }
+  console.log('Bulk tab: search by name, phone or Messenger link filters the list and the run');
   // Sending right after an edit: the dialog must count from a fresh list, not from the one still on screen.
   sentIds.clear();
   const freshTitle = await evaluate(dashboard, `(async () => {

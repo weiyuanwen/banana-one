@@ -76,7 +76,7 @@ const api = createServer((req, res) => {
     if (req.headers.authorization !== 'Bearer t' || (action && action === down)) { res.statusCode = 500; return res.end('{}'); }
     if (!action) {
       const key = url.searchParams.get('message_key');
-      const data = customers.filter((c) => !blocked.has(c.customer_id) && (!c.last_sent_message_key || (key && c.last_sent_message_key !== key)));
+      const data = customers.filter((c) => !blocked.has(c.customer_id) && (!c.last_sent_message_key || (key && c.last_sent_message_key !== key)) && (c.name + c.phone).includes(url.searchParams.get('search') || ''));
       calls.push({ action: 'list', weeks: url.searchParams.get('last_order_weeks') });
       return res.end(JSON.stringify({ data, current_page: 1, last_page: 1, total: data.length }));
     }
@@ -225,6 +225,30 @@ try {
   await evaluate(`(() => { const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob('${png}'), (c) => c.charCodeAt(0))], 'a.png', { type: 'image/png' })); document.querySelector('#message-image').files = d.files; document.querySelector('#message-image').dispatchEvent(new Event('change')); })()`);
   run = await send({ ids: [1] });
   check('text and image go out together (fixture only)', run.sends.length === 1 && run.sends[0].images === '1' && run.sends[0].text === 'Chào' && run.calls[1].message === 'Chào\n[Kèm ảnh]', run);
+
+  const search = async (value, rows) => {
+    await evaluate(`(document.querySelector('#search').value = '${value}', document.querySelector('#search').dispatchEvent(new Event('input')))`);
+    await pause(600); // past the typing delay, or the previous search's rows would be taken for this one's
+    return until(`document.querySelectorAll('#customers input').length === ${rows}`, 30);
+  };
+  const tick = () => evaluate(`document.querySelector('#customers input').click()`);
+  await evaluate(`document.querySelector('#clear-selection').click()`);
+  customers.forEach((customer) => { customer.last_sent_message_key = null; });
+  const found = [await search('Khách 3', 1), await tick(), await search('0901000005', 1), await tick()];
+  const nobody = [await search('không có ai', 0), await evaluate(`document.querySelector('#customers').innerText`)];
+  found.push(await search('', 7));
+  const kept = await evaluate(`[...selected.keys()].join()`);
+  check('search finds a customer by name or number and keeps earlier ticks', found[0] && found[2] && found[4] && kept === '3,5' && nobody[0] && nobody[1].includes('Không tìm thấy'), { found, kept, nobody });
+  await evaluate(`document.querySelector('#clear-selection').click()`);
+  await search('Khách 2', 1);
+  await evaluate(`(document.querySelector('#recipient-count').value = 5, document.querySelector('#bulk-send-button').click())`);
+  await until(`document.querySelector('#bulk-confirm').open`, 50);
+  sends.length = 0;
+  await evaluate(`document.querySelector('#confirm-button').click()`);
+  await until(`running`, 20);
+  await until(`!running`, 300);
+  check('without ticks a run only sends to the customers the search shows', sends.map((s) => s.uid).join() === '22', sends);
+  await search('', 6);
 
   await evaluate(`(document.querySelector('#period').value = '4-12', document.querySelector('#period').dispatchEvent(new Event('change')))`);
   await pause(300);
