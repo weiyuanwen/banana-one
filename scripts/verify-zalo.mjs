@@ -129,6 +129,11 @@ try {
     await evaluate(`(() => { status(''); const f = document.querySelector('#settings-form'); for (const [k, v] of Object.entries(${JSON.stringify(all)})) f.elements[k].value = v; f.requestSubmit(); })()`);
     if (!await until(`document.querySelector('#bulk-status').textContent.includes('Đã lưu')`, 50)) throw Error('Settings not saved: ' + await evaluate(`document.querySelector('#bulk-status').textContent`));
   };
+  await until(`globalThis.BananaI18n && document.readyState === 'complete'`);
+  await evaluate(`BananaI18n.ready`);
+  const heading = await evaluate(`document.querySelector('h1').textContent + document.documentElement.lang`);
+  check('the page opens in English until a language is picked', /^[\x20-\x7e]+en$/.test(heading), heading);
+  await evaluate(`BananaI18n.set('vi')`);
   await configure();
   const page = await evaluate(`({ rows: document.querySelectorAll('#customers input').length, account: document.querySelector('#account-shown').textContent, first: document.querySelector('#customers tr').innerText,
     raw: [...document.querySelectorAll('body *')].filter((el) => !el.children.length && /^(zalo|crm)\\.[\\w.]+$/.test(el.textContent.trim())).map((el) => el.textContent) })`);
@@ -173,7 +178,9 @@ try {
   check('the Zalo name and avatar link are saved before the message is recorded', profile.action === 'profile' && profile.zalo_name === 'Lan Zalo' && profile.avatar_url === 'https://ava.example/11.jpg?key=1'
     && profile.zalo_account_name === 'shop test' && run.calls.map((c) => c.action).join() === 'profile,mark-sent,profile,mark-sent' && run.calls[1].message.startsWith('Dòng 1') && run.calls[1].message_key.length === 64, run.calls);
 
-  run = await send({ ids: [1, 7, 2] });
+  run = await send({ ids: [1, 7, 2], during: { act: () => evaluate(`BananaI18n.set('en')`) } });
+  await evaluate(`BananaI18n.set('vi')`);
+  check('the blocked reason is saved in Vietnamese while the page is in English', run.text.includes('has no Zalo account') && run.blocked[0]?.[1].includes('chưa đăng ký Zalo'), run);
   check('a number that is not on Zalo is blocked and never sent to the conversation still open', run.sends.map((s) => s.uid).join() === '11,22' && run.sent.join() === '1,2' && run.blocked.length === 1 && run.blocked[0][0] === 7
     && run.blocked[0][1].includes('chưa đăng ký Zalo'), run);
 

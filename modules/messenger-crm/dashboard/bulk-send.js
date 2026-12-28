@@ -467,7 +467,7 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
           else {
             // Nothing was sent, so failing to save the mark only means this contact is tried again next time.
             try {
-              await BananaCrmApi.markBlocked(settings, contact.conversation_id, reason);
+              await BananaCrmApi.markBlocked(settings, contact.conversation_id, BananaI18n.vi("crm.err." + result.error));
               removeContactRow(contact.conversation_id);
               fail("crm.markedBlocked", { name, error: reason });
             } catch (error) {

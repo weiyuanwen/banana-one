@@ -276,7 +276,7 @@ async function run({ text, image, key, contacts, count, weeks }) {
         if (!BLOCKED_ERRORS.includes(result.error)) fail(t("crm.bulk.skip", { name, error: reason }));
         else {
           try {
-            await BananaZaloApi.markBlocked(settings, id, reason);
+            await BananaZaloApi.markBlocked(settings, id, BananaI18n.vi(result.error === "recipient-unavailable" ? "zalo.refused" : "crm.err." + result.error));
             selected.delete(id);
             fail(t("crm.markedBlocked", { name, error: reason }));
           } catch (error) {

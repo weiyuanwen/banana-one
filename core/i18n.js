@@ -7,7 +7,7 @@
   const LANGS = ["vi", "en"];
   const dictionaries = { vi: {}, en: {} };
   const listeners = [];
-  let lang = "vi";
+  let lang = "en"; // until the user picks one
 
   function add(strings) {
     for (const code of LANGS) Object.assign(dictionaries[code], strings[code]);
@@ -18,6 +18,9 @@
     for (const [name, value] of Object.entries(vars)) text = text.replaceAll("{" + name + "}", String(value));
     return text;
   }
+
+  // Text saved in the CRM, whose admin pages are Vietnamese whatever language this extension shows.
+  const vi = (key) => dictionaries.vi[key];
 
   function apply(root = document) {
     if (root === document) document.documentElement.lang = lang;
@@ -63,7 +66,7 @@
     if (area === "local" && changes[KEY]) update(changes[KEY].newValue);
   });
 
-  globalThis.BananaI18n = { KEY, LANGS, add, t, apply, set, bindSwitch, ready, get: () => lang, onChange: (listener) => listeners.push(listener) };
+  globalThis.BananaI18n = { KEY, LANGS, add, t, vi, apply, set, bindSwitch, ready, get: () => lang, onChange: (listener) => listeners.push(listener) };
 
   add({
     vi: {

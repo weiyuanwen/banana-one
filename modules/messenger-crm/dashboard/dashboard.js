@@ -170,7 +170,7 @@ function renderContacts() {
         if (isBlockedError(error.message)) {
           const reason = errorMessage(error);
           try {
-            await BananaCrmApi.markBlocked(settings, contact.conversation_id, reason);
+            await BananaCrmApi.markBlocked(settings, contact.conversation_id, BananaI18n.vi("crm.err." + error.message));
             removeContactRow(contact.conversation_id); // bulk-send.js: also drops a tick made there earlier
             await loadContacts(currentPage);
             status(t("crm.markedBlocked", { name: contact.contact_name, error: reason }), "error");

@@ -313,17 +313,20 @@ try {
   console.log('Popup menu:', shell.items.join(', '), '- opens one feature, Back and Escape return to the menu; site access hidden once allowed');
   const english = await evaluate(popup, `(async () => {
     const rawKeys = [...document.querySelectorAll('body *')].filter((el) => !el.children.length && /^[a-z]+(\\.[a-zA-Z]+)+$/.test(el.textContent.trim())).map((el) => el.textContent.trim());
+    const initial = document.querySelector('#menu-basic strong').textContent;
+    document.querySelector('[data-lang-option="vi"]').click();
+    await new Promise((done) => setTimeout(done, 150));
     const before = document.querySelector('#menu-basic strong').textContent;
     document.querySelector('[data-lang-option="en"]').click();
     await new Promise((done) => setTimeout(done, 150));
-    return { rawKeys, before, after: document.querySelector('#menu-basic strong').textContent, lang: document.documentElement.lang,
+    return { rawKeys, initial, before, after: document.querySelector('#menu-basic strong').textContent, lang: document.documentElement.lang,
       stored: (await chrome.storage.local.get('banana.language'))['banana.language'],
       pressed: document.querySelector('[data-lang-option="en"]').getAttribute('aria-pressed') };
   })()`);
-  if (english.rawKeys.length || english.before !== 'Sửa chữ trên trang' || english.after !== 'Edit page text' || english.lang !== 'en' || english.stored !== 'en' || english.pressed !== 'true') {
+  if (english.rawKeys.length || english.initial !== 'Edit page text' || english.before !== 'Sửa chữ trên trang' || english.after !== 'Edit page text' || english.lang !== 'en' || english.stored !== 'en' || english.pressed !== 'true') {
     throw Error('Language switch failed: ' + JSON.stringify(english));
   }
-  console.log('Language: popup switches VI → EN and remembers it');
+  console.log('Language: starts in English; popup switches to VI and back, and remembers it');
   const scope = await evaluate(popup, `['https://www.facebook.com/messages/t/', 'https://chat.zalo.me/', 'https://zalo.me/', 'https://example.com/', 'https://evilfacebook.com/', 'http://www.facebook.com/']
     .map((url) => !!BananaSites.siteForUrl(url))`);
   if (JSON.stringify(scope) !== '[true,true,true,false,false,false]') throw Error('Site scope is not Facebook/Zalo only: ' + JSON.stringify(scope));
