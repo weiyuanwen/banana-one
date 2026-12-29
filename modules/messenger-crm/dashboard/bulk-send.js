@@ -249,11 +249,25 @@ async function loadBulkContacts(page) {
   }
 }
 
+// While a run is on, the table shows the run's own queue: the page of the contact at index, without those already sent to
+// or blocked, so the next contact moves up. Pages are cut from the whole queue, so nobody jumps between pages.
+const runGone = new Set(); // conversation_ids that left the list
+const runFailed = new Set(); // not sent, still in the list
+let sendingId = null;
+function showRunAt(queue, index) {
+  bulkLoadId++; // a list still loading must not replace the queue
+  sendingId = queue[index].conversation_id;
+  bulkCurrentPage = Math.floor(index / PER_PAGE) + 1;
+  bulkLastPage = Math.ceil(queue.length / PER_PAGE);
+  bulkContacts = queue.slice((bulkCurrentPage - 1) * PER_PAGE, bulkCurrentPage * PER_PAGE).filter((contact) => !runGone.has(contact.conversation_id));
+  renderBulkContacts();
+}
+
 function renderBulkContacts() {
   bulkPager.hidden = bulkLastPage <= 1;
   bulkPageInfo.textContent = t("crm.page", { page: bulkCurrentPage, last: bulkLastPage });
-  bulkPrevButton.disabled = bulkCurrentPage <= 1;
-  bulkNextButton.disabled = bulkCurrentPage >= bulkLastPage;
+  bulkPrevButton.disabled = running || bulkCurrentPage <= 1;
+  bulkNextButton.disabled = running || bulkCurrentPage >= bulkLastPage;
   bulkContactsBody.replaceChildren();
   if (!bulkContacts.length) {
     const row = document.createElement("tr");
@@ -283,6 +297,10 @@ function renderBulkContacts() {
     lastMessage.textContent = contact.last_message_at
       ? new Date(contact.last_message_at).toLocaleDateString(BananaI18n.get() === "en" ? "en-GB" : "vi-VN")
       : "—";
+    if (running) {
+      row.classList.toggle("sending-now", contact.conversation_id === sendingId);
+      if (runFailed.has(contact.conversation_id)) name.append(Object.assign(document.createElement("small"), { className: "run-mark", textContent: t("crm.bulk.markFailed") }));
+    }
     row.append(pick, name, lastMessage);
     bulkContactsBody.append(row);
   }
@@ -313,6 +331,7 @@ function renderPreview() {
 // renderBulkContacts() call (page change, language switch) would otherwise resurrect a row removed straight from the DOM.
 function removeContactRow(conversationId) {
   bulkSelected.delete(conversationId);
+  runGone.add(conversationId);
   renderSelection();
   const index = bulkContacts.findIndex((contact) => contact.conversation_id === conversationId);
   if (index === -1) return;
@@ -334,11 +353,11 @@ function fileToImage(file) {
 // De-duplicates by conversation_id while assembling the batch: the backend can return the same conversation twice
 // across pages (e.g. tied last_message_at values from one sync batch), and a duplicate row must not consume a
 // recipient slot or queue the same real contact for a second message in one run.
-async function fetchBatch(settings, count, key) {
+async function fetchBatch(settings, count, key, filters = listOptions()) {
   const seen = new Set();
   const contacts = [];
   for (let page = 1; contacts.length < count; page++) {
-    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: 100, ...listOptions(), messageKey: key });
+    const result = await BananaCrmApi.listUnsent(settings, { page, perPage: 100, ...filters, messageKey: key });
     for (const contact of result.data) {
       if (seen.has(contact.conversation_id) || contact.blocked_at) continue; // a custom list API may still return blocked ones
       seen.add(contact.conversation_id);
@@ -404,10 +423,12 @@ function showProgress(visible) {
   $bulk("form").hidden = visible;
   $bulk("next").textContent = "";
 }
+let deadline = Infinity; // the end time of a scheduled run
+const ended = () => stopRequested || Date.now() >= deadline;
 // Counts down to the next contact; Stop ends it at once.
 async function pauseBeforeNext(ms) {
   const until = Date.now() + ms;
-  for (let left = ms; left > 0 && !stopRequested; left = until - Date.now()) {
+  for (let left = ms; left > 0 && !ended(); left = until - Date.now()) {
     $bulk("next").textContent = t("crm.bulk.next", { seconds: Math.ceil(left / 1000) });
     await wait(Math.min(left, 1000));
   }
@@ -415,10 +436,25 @@ async function pauseBeforeNext(ms) {
 }
 
 // contacts: the ticked ones; without any, the first recipientCount contacts whose last message was not this one.
-async function run({ text, image, contacts = [], recipientCount, messagesPerContact, delaySeconds, accountName }) {
+// until: a scheduled run, which goes through the whole list (only: just these ids of it) up to that time. It resolves to
+// true when the day's sending is over, and to nothing when it did not get to start and is to be tried again.
+function run(options) {
+  if (running || (options.until && scanningTabId)) return Promise.resolve(); // a scan needs its own tab on screen
+  // The same page open twice must not send twice.
+  return navigator.locks.request("banana.run.messenger", { ifAvailable: true }, (lock) => {
+    if (lock) return runLocked(options);
+    if (!options.until) bulkStatus(t("crm.bulk.busy"), "error");
+  });
+}
+const MAX_FAILURES_IN_A_ROW = 5; // scheduled runs only: nobody is there to press Stop
+async function runLocked({ text, image, contacts = [], recipientCount, messagesPerContact, delaySeconds, accountName, until, only, filters }) {
   if (running) return;
   running = true;
   stopRequested = false;
+  deadline = until || Infinity;
+  runGone.clear();
+  runFailed.clear();
+  if (until) showTab("bulk");
   runWarningShown = false;
   bulkSendButton.disabled = bulkLoadButton.disabled = true;
   renderSelection();
@@ -441,23 +477,35 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
   // Set right before the one call that can throw after a message has genuinely gone out (markSentWithRetry).
   // If it throws while this is set, the catch below knows the halt happened after a real send, not before one.
   let sentButUnmarked = null;
+  let queue = [];
   try {
     const settings = await bulkSettings(accountName);
     const key = await messageKey(text, image);
-    const queue = contacts.length ? contacts.filter((contact) => !contact.blocked_at && contact.last_sent_message_key !== key) : await fetchBatch(settings, recipientCount, key);
-    if (!queue.length) { report(t("crm.bulk.noneLeft"), "error"); return; }
+    if (until) {
+      const held = await BananaSchedule.held("messenger");
+      const list = await fetchBatch(settings, Infinity, key, filters);
+      bulkTotalUnsent = list.length; // the list on screen may be another message's
+      bulkContactCount.textContent = String(bulkTotalUnsent);
+      queue = list.filter(({ conversation_id: id }) => held[id] !== key && (!only || only.includes(id)));
+    } else queue = contacts.length ? contacts.filter((contact) => !contact.blocked_at && contact.last_sent_message_key !== key) : await fetchBatch(settings, recipientCount, key);
+    if (!queue.length) { report(t("crm.bulk.noneLeft"), "error"); return true; }
     for (const contact of contacts) if (!queue.includes(contact)) {
       if (contact.blocked_at) fail("crm.bulk.skip", { name: contact.contact_name, error: t("crm.blocked", { reason: contact.blocked_reason || "" }) });
       else fail("crm.bulk.sameMessage", { name: contact.contact_name });
     }
     let sent = 0;
+    let failedInARow = 0;
     for (const [index, contact] of queue.entries()) {
-      if (stopRequested) break;
+      if (ended()) break;
       const name = contact.contact_name;
+      showRunAt(queue, index);
       renderProgress({ done: index, total: queue.length, sent, failed: failures.length });
       progress(t("crm.bulk.sending", { name, sent, total: queue.length }));
       let tab = null;
+      const endTurn = await BananaSchedule.takeTurn();
       try {
+        if (ended()) break; // while waiting for the turn
+        await BananaSchedule.hold("messenger", contact.conversation_id, key);
         let result;
         try {
           tab = await openSendTab(contact.conversation_url);
@@ -472,6 +520,9 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
         }
         const uncertain = result.error === "send-uncertain";
         if (result.sentCount === 0 && !uncertain) {
+          await BananaSchedule.release("messenger", contact.conversation_id);
+          runFailed.add(contact.conversation_id);
+          failedInARow++;
           // No access to the site at all: every remaining contact would fail the same way.
           if (result.error === "site-permission-required") throw new Error(result.error);
           const reason = errorMessage(new Error(result.error));
@@ -492,6 +543,8 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
           sentButUnmarked = contact;
           await markSentWithRetry(settings, contact.conversation_id, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"), key);
           sentButUnmarked = null;
+          await BananaSchedule.release("messenger", contact.conversation_id);
+          failedInARow = 0;
           removeContactRow(contact.conversation_id);
           sent++;
           if (!result.ok) {
@@ -500,15 +553,19 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
           }
         }
       } finally {
-        if (tab) await closeSendTab(tab);
+        try { if (tab) await closeSendTab(tab); } finally { endTurn(); }
       }
+      showRunAt(queue, Math.min(index + 1, queue.length - 1)); // the next contact, on its page
+      if (until && failedInARow >= MAX_FAILURES_IN_A_ROW) { report(t("crm.schedule.tooManyFailures", { count: failedInARow }), "error"); return true; }
       // Skipped contacts wait too: opening tabs back-to-back is what the delay exists to prevent.
-      if (stopRequested || index === queue.length - 1) break;
+      if (ended() || index === queue.length - 1) break;
       renderProgress({ done: index + 1, total: queue.length, sent, failed: failures.length });
       await pauseBeforeNext((delaySeconds + Math.random() * delaySeconds) * 1000);
     }
     if (stopRequested) report(t("crm.bulk.stopped", { sent, total: queue.length }));
+    else if (ended()) report(t("crm.schedule.timeUp", { sent, total: queue.length }), "success");
     else report(t("crm.bulk.done", { sent, total: queue.length }), "success");
+    return true;
   } catch (error) {
     // haltedAfterSend specifically names the double-send risk: it only fires when the error came from
     // markSentWithRetry itself (a message already went out for sentButUnmarked), not from an earlier failure
@@ -516,6 +573,7 @@ async function run({ text, image, contacts = [], recipientCount, messagesPerCont
     report(sentButUnmarked
       ? t("crm.bulk.haltedAfterSend", { name: sentButUnmarked.contact_name, error: errorMessage(error) })
       : t("crm.bulk.halted", { error: errorMessage(error) }), "error");
+    return queue.length > 0; // the list could not be loaded: a scheduled run tries again
   } finally {
     running = false;
     bulkSendButton.disabled = bulkLoadButton.disabled = false;
@@ -555,7 +613,8 @@ $bulk("remove-image").addEventListener("click", () => {
 for (const input of [bulkMessageText, bulkMessageImage]) input.addEventListener("change", () => { if (!running) loadBulkContacts(1); });
 bulkPrevButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage - 1));
 bulkNextButton.addEventListener("click", () => loadBulkContacts(bulkCurrentPage + 1));
-bulkSendButton.addEventListener("click", async () => {
+// The message and settings on screen, or nothing after saying what is missing.
+async function composeRun() {
   const accountName = bulkAccountNameInput.value.trim();
   if (!accountName) { bulkStatus(BananaForm.missing([bulkAccountNameInput]), "error"); return; }
   if (connectionMissing()) return;
@@ -565,6 +624,11 @@ bulkSendButton.addEventListener("click", async () => {
   let image = null;
   try { if (file) image = await fileToImage(file); }
   catch { bulkStatus(t("crm.bulk.imageError"), "error"); return; }
+  return { text, image, accountName, messagesPerContact: Math.max(1, Math.floor(Number(bulkMessagesPerContact.value)) || 1), delaySeconds: delaySecondsValue() };
+}
+bulkSendButton.addEventListener("click", async () => {
+  const options = await composeRun();
+  if (!options) return;
   const contacts = selectedContacts();
   if (!contacts.length) {
     // Who can get the message depends on what was just typed: count from a fresh list, never the one on screen.
@@ -574,15 +638,7 @@ bulkSendButton.addEventListener("click", async () => {
     bulkSendButton.disabled = running;
     if (!loaded || running) return;
   }
-  askConfirm({
-    text,
-    image,
-    accountName,
-    contacts,
-    recipientCount: wantedCount(),
-    messagesPerContact: Math.max(1, Math.floor(Number(bulkMessagesPerContact.value)) || 1),
-    delaySeconds: delaySecondsValue()
-  });
+  askConfirm({ ...options, contacts, recipientCount: wantedCount() });
 });
 
 // Nothing is sent until the operator has seen who gets what. The confirmed options are the ones that run.
@@ -634,6 +690,7 @@ bulkSingleSendButton.addEventListener("click", async () => {
   bulkSingleSendButton.disabled = bulkSendButton.disabled = true; // two sends at once would fight over the active tab
   bulkSingleStatus(t("crm.bulk.singleSending"));
   let tab = null;
+  const endTurn = await BananaSchedule.takeTurn();
   try {
     tab = await openSendTab(bulkSingleLinkInput.value.trim());
     await BananaMessengerDashboard.waitForMessengerTab(tab.id);
@@ -644,7 +701,7 @@ bulkSingleSendButton.addEventListener("click", async () => {
   } catch (error) {
     bulkSingleStatus(t("crm.bulk.singleFailed", { error: errorMessage(error) }), "error");
   } finally {
-    if (tab) await closeSendTab(tab);
+    try { if (tab) await closeSendTab(tab); } finally { endTurn(); }
     bulkSingleSendButton.disabled = bulkSendButton.disabled = false;
   }
 });
@@ -652,6 +709,18 @@ bulkSingleSendButton.addEventListener("click", async () => {
 BananaI18n.onChange(() => { renderAccount(); renderBulkContacts(); });
 
 renderBulkContacts();
-Promise.all([loadBulkListUrl(), loadBulkAccountName()]).then(() => loadBulkContacts(1));
+Promise.all([loadBulkListUrl(), loadBulkAccountName()]).then(async () => {
+  await loadBulkContacts(1);
+  await BananaSchedule.bind({
+    name: "messenger",
+    run,
+    async compose() {
+      const options = await composeRun();
+      return options && { ...options, filters: listOptions(), only: bulkSelected.size ? [...bulkSelected.keys()] : null };
+    },
+    describe: ({ accountName, only, filters }) => [accountName, only ? t("crm.bulk.targetSelected", { count: only.length }) : t("crm.schedule.everyone"),
+      filters.weeks && bulkPeriod.querySelector(`[value="${filters.weeks}"]`)?.textContent, filters.search && t("crm.schedule.search", { search: filters.search })].filter(Boolean).join(" · ")
+  });
+});
 
 globalThis.BananaBulkSend = { renderPreview, loadContacts: loadBulkContacts, run, stop, selectedContacts };

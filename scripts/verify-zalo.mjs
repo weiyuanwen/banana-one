@@ -114,7 +114,7 @@ try {
   });
   const { id: extension } = await call('Extensions.loadUnpacked', { path: build });
   const { targetId } = await call('Target.createTarget', { url: `chrome-extension://${extension}/modules/zalo-crm/dashboard/dashboard.html` });
-  const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
+  let { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
   const evaluate = async (expression) => {
     const { result, exceptionDetails } = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
     if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
@@ -174,10 +174,16 @@ try {
   await evaluate(`BananaSites.authorize(BananaSites.siteForUrl(ZALO_URL))`);
   await closeZalo();
 
-  // PART=1..3 runs one group, so three processes can cover them at once; without PART everything runs.
+  // PART=1..4 runs one group, so four processes can cover them at once; without PART everything runs.
   const part = (number) => !process.env.PART || process.env.PART === String(number);
   if (part(1)) {
+  // Is the customer still in the table when the backend has answered, and gone right after?
+  await evaluate(`(() => { globalThis.order = []; const save = BananaZaloApi.markSent; BananaZaloApi.markSent = async (...args) => {
+    const listed = () => !!document.querySelector('#customers input[value="' + args[1] + '"]');
+    const answer = await save(...args); order.push([args[1], listed()]); return answer; }; })()`);
   run = await send({ count: 2, text: 'Dòng 1\nDòng 2\n\nCuối 😀' });
+  const order = await evaluate(`({ order, gone: [...runGone].join() })`);
+  check('a customer leaves the table only after the backend has saved the send', JSON.stringify(order) === '{"order":[[1,true],[2,true]],"gone":"1,2"}', order);
   const [profile] = run.calls;
   check('one tab finds each number, sends the whole text to the right person, then closes', run.sends.map((s) => s.uid).join() === '11,22' && run.sends.every((s) => s.text === 'Dòng 1\nDòng 2\n\nCuối 😀')
     && run.loads === 1 && run.zaloTabs === 0 && run.kind.includes('success') && run.left.includes('2/30'), run);
@@ -213,6 +219,8 @@ try {
   await closeZalo();
   down = 'mark-sent';
   run = await send({ ids: [1, 2] });
+  const kept = await evaluate(`({ gone: runGone.size, listed: !!document.querySelector('#customers input[value="1"]') })`);
+  check('a customer whose send the backend did not save stays in the list', kept.gone === 0 && kept.listed, kept);
   down = '';
   check('a send that cannot be recorded stops the run and names the customer', run.sends.length === 1 && run.text.includes('Khách 1') && run.text.includes('có thể đã nhận'), run);
   await closeZalo();
@@ -260,9 +268,92 @@ try {
   await pause(300);
   check('the last-purchase period filters the list', calls.findLast((c) => c.action === 'list').weeks === '4-12', calls);
   }
+  if (part(4)) {
+  const due = (schedule, doneDay, time) => evaluate(`BananaSchedule.dueUntil(${JSON.stringify(schedule)}, ${JSON.stringify(doneDay)}, new Date('${time}'))`);
+  const stamp = (time) => evaluate(`new Date('${time}').getTime()`);
+  const daily = { start: '07:00', end: '19:00', day: '2026-12-01' };
+  const today = { start: '07:00', end: '', day: '2026-12-29' };
+  const times = [await due(daily, null, '2026-12-29T06:59:59'), await due(daily, null, '2026-12-29T07:00:00') === await stamp('2026-12-29T19:00:00'), await due(daily, null, '2026-12-29T19:00:00'),
+    await due(daily, '2026-12-29', '2026-12-29T10:00:00'), await due(daily, '2026-12-29', '2026-12-30T10:00:00') > 0,
+    await due(today, null, '2026-12-29T23:59:00') === await stamp('2026-12-30T00:00:00'), await due(today, null, '2026-12-30T10:00:00')];
+  check('daily times repeat every day, no end time means only that day until midnight', JSON.stringify(times) === '[0,true,0,0,true,true,0]', times);
+
+  const reset = async (list) => {
+    customers.splice(0, customers.length, ...list.map(([name, phone], index) => ({ customer_id: index + 1, name, phone, last_sent_message_key: null })));
+    calls = []; sends.length = 0; blocked = new Map(); options = {};
+    await evaluate(`(selected.clear(), chrome.storage.local.remove(['banana.zalo.sentToday', 'banana.unrecorded.zalo']))`);
+  };
+  const saveSchedule = (start, end, text = 'Hẹn') => evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; };
+    set('message-text', ${JSON.stringify(text)}); set('schedule-start', '${start}'); set('schedule-end', '${end}'); document.querySelector('#schedule-save').click(); })()`);
+  const stored = () => evaluate(`chrome.storage.local.get(['banana.schedule.zalo', 'banana.scheduleDone.zalo']).then((values) => ({ schedule: values['banana.schedule.zalo'], done: values['banana.scheduleDone.zalo'] }))`);
+  const scheduleText = () => evaluate(`document.querySelector('#schedule-status').textContent`);
+
+  // Page 1: 20 numbers that are not on Zalo, which is quick, except 19, whose draft makes it fail. Page 2: three who get the message.
+  await configure({ stopAfter: 100 });
+  await reset([...Array.from({ length: 20 }, (_, i) => ['Khách ' + (i + 1), i === 18 ? '0901000005' : '09090000' + String(i).padStart(2, '0')]), ['A', '0901000001'], ['B', '0901000002'], ['C', '0901000006']]);
+  await saveSchedule('09:00', '08:00');
+  check('an end time before the start time is refused', (await scheduleText()).includes('phải sau') && !(await stored()).schedule, await scheduleText());
+  await saveSchedule('', '19:00');
+  check('a start time is required', (await scheduleText()).includes('Giờ bắt đầu') && !(await stored()).schedule, await scheduleText());
+  await evaluate(`(() => { globalThis.pagesSeen = []; new MutationObserver(() => { if (!running) return; const now = document.querySelector('.sending-now'); if (!now) return;
+    const seen = { page: document.querySelector('#page-info').textContent, name: now.children[1].firstChild.textContent, rows: [...document.querySelectorAll('#customers tr')].map((row) => row.children[1].firstChild.textContent).join(), count: document.querySelector('#customer-count').textContent, marks: document.querySelectorAll('.run-mark').length };
+    if (pagesSeen.at(-1)?.name !== seen.name) pagesSeen.push(seen); }).observe(document.querySelector('#customers'), { childList: true, subtree: true }); })()`);
+  await saveSchedule('00:00', '');
+  await until(`running`, 50);
+  if (!await until(`!running`, 900)) throw Error('Scheduled run did not finish');
+  await pause(500);
+  const seen = await evaluate(`pagesSeen`);
+  const last = seen.slice(-4).map(({ page, name, rows, count, marks }) => [page, name, rows, count, marks].join(' | '));
+  check('whoever is done leaves the table at once on every page, the next one moves up, and the count follows', seen.length === 23
+    && seen.slice(0, 19).every((step, i) => step.page === 'Trang 1 / 2' && step.name === 'Khách ' + (i + 1) && step.rows.startsWith(step.name) && step.rows.split(',').length === 20 - i && step.count === String(23 - i))
+    && JSON.stringify(last) === JSON.stringify(['Trang 1 / 2 | Khách 20 | Khách 19,Khách 20 | 5 | 1', 'Trang 2 / 2 | A | A,B,C | 4 | 0', 'Trang 2 / 2 | B | B,C | 3 | 0', 'Trang 2 / 2 | C | C | 2 | 0'])
+    && sends.map((s) => s.uid + s.text).join() === '11Hẹn,22Hẹn,66Hẹn', { seen: seen.length, first: seen.slice(0, 2), last, sends });
+  const after = await evaluate(`({ rows: [...document.querySelectorAll('#customers .contact-name')].map((cell) => cell.textContent).join(), count: document.querySelector('#customer-count').textContent })`);
+  check('after the run the list from the CRM is the same as what was left on screen', after.rows === 'Khách 19' && after.count === '1', after);
+  check('a schedule without an end time turns itself off after its day', !(await stored()).schedule && await evaluate(`document.querySelector('#schedule-off').hidden`), await stored());
+
+  await reset([['Khách 1', '0901000001'], ['Khách 2', '0901000002']]);
+  await saveSchedule('00:00', '00:00');
+  await until(`running`, 50);
+  await until(`!running`, 300);
+  await pause(500);
+  const once = { ...await stored(), uids: sends.map((s) => s.uid).join(), summary: await evaluate(`document.querySelector('#schedule-summary').textContent`) };
+  check('a daily schedule stays on and is done for today', once.uids === '11,22' && once.schedule && once.done && once.summary.includes('mỗi ngày') && once.summary.includes('Hẹn') && once.summary.includes('đã kết thúc'), once);
+
+  // The next day, with the page closed: the alarm opens it, and only the new customer gets the message.
+  customers.push({ customer_id: 3, name: 'Khách 3', phone: '0901000005', last_sent_message_key: null }, { customer_id: 4, name: 'Khách 4', phone: '0901000006', last_sent_message_key: null });
+  people['0901000005'].draft = '';
+  sends.length = 0;
+  const { targetId: otherTarget } = await call('Target.createTarget', { url: `chrome-extension://${extension}/popup/popup.html` });
+  const { sessionId: other } = await call('Target.attachToTarget', { targetId: otherTarget, flatten: true });
+  const elsewhere = async (expression) => (await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, other)).result.value;
+  await pause(500);
+  // Customer 4 may already have it: an earlier send was never recorded.
+  await elsewhere(`chrome.storage.local.get('banana.schedule.zalo').then((v) => chrome.storage.local.set({ 'banana.unrecorded.zalo': { 4: v['banana.schedule.zalo'].options.key } })).then(() => chrome.storage.local.remove('banana.scheduleDone.zalo'))`);
+  await call('Target.closeTarget', { targetId });
+  await elsewhere(`chrome.alarms.create('banana.schedule', { when: Date.now() })`);
+  let doneAgain;
+  for (let i = 0; i < 300 && !doneAgain; i++) { await pause(200); doneAgain = await elsewhere(`chrome.storage.local.get('banana.scheduleDone.zalo').then((v) => v['banana.scheduleDone.zalo'])`); }
+  check('the alarm opens a closed page and sends only to customers who did not get the message, leaving out an unrecorded send', !!doneAgain && sends.map((s) => s.uid).join() === '55', { doneAgain, sends });
+  const next = (await call('Target.getTargets')).targetInfos.find((item) => item.url.includes('zalo-crm/dashboard'));
+  await call('Target.closeTarget', { targetId: otherTarget });
+  ({ sessionId } = await call('Target.attachToTarget', { targetId: next.targetId, flatten: true }));
+
+  await reset([['Khách 1', '0901000001'], ['Khách 2', '0901000002']]);
+  await configure({ delayMin: 20, delayMax: 20 });
+  await evaluate(`(document.querySelector('#schedule-off').click(), globalThis.freeTurn = null, BananaSchedule.takeTurn().then((end) => { freeTurn = end; }))`);
+  await evaluate(`(globalThis.timed = null, composed().then((m) => run({ ...m, text: 'Giờ', key: 'k', listFilters: filters(), until: Date.now() + 12000 })).then((v) => { timed = v; }), true)`);
+  await pause(3000);
+  const whileWaiting = sends.length;
+  await evaluate(`freeTurn()`);
+  await until(`timed !== null`, 200);
+  const over = await evaluate(`({ timed, text: document.querySelector('#bulk-status').textContent })`);
+  check('a run waits while the other channel sends, and stops at the end time', whileWaiting === 0 && sends.length === 1 && over.timed === true && over.text.includes('Hết giờ hẹn'), { whileWaiting, sends, over });
+  check('the schedule can be turned off', !(await stored()).schedule, await stored());
+  }
   if (process.env.BANANA_SCREENSHOT_PATH) {
     await call('Emulation.setDeviceMetricsOverride', { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false }, sessionId);
-    await evaluate(`document.querySelector('#settings').open = true`);
+    await evaluate(`document.querySelector('#settings').open = document.querySelector('#schedule-form').open = true`);
     writeFileSync(process.env.BANANA_SCREENSHOT_PATH, Buffer.from((await call('Page.captureScreenshot', { format: 'png' }, sessionId)).data, 'base64'));
   }
 } finally {

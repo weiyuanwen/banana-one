@@ -6,6 +6,7 @@
   "description": "Sales and advertising tools for Facebook, Zalo and TikTok Ads: edit page text and ads display, message Messenger and Zalo customers.",
   "permissions": [
     "activeTab",
+    "alarms",
     "scripting",
     "storage"
   ],

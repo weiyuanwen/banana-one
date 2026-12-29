@@ -47,6 +47,12 @@ The **Zalo Sales** item opens a page that messages past customers (at least one 
 
 Each customer's Zalo name, avatar link and result are saved to the backend; numbers that are not on Zalo or do not accept messages are marked blocked and not listed again. The backend must implement `GET /zalo/contacts` (with `search`) and `POST /zalo/contacts/{customer}/profile`, `/mark-sent` and `/mark-blocked`. Check with `node scripts/verify-zalo.mjs`.
 
+## Schedule
+
+In step 3 (**Send**) of Messenger Sales and Zalo Sales, **Schedule** takes a start time and an optional end time. **Save** stores the current message, image, filters and ticked contacts, and the extension then sends without asking again: every day between the two times, or only today until 00:00 when the end time is empty. It goes through the list until the time is over, the list ends, **Stop sending** is pressed, or too many contacts in a row fail; Zalo's daily limit applies too. The next day it continues with those who have not received the message.
+
+The computer must be awake with Chrome open. A chrome.alarms alarm checks every minute and opens the page if it is closed. Messenger and Zalo take turns, because a send needs its tab on screen. The code is in `core/schedule.js`.
+
 Edit page text, Facebook Ads and TikTok Ads share a limit of 30 successful Apply actions. The count starts with the first save in this version and is stored locally in Chrome. Removing an edit or resetting a campaign does not reset the count. After the limit is reached, new edits are blocked and the extension displays an error. Existing saved edits can still be removed.
 
 ## Code layout

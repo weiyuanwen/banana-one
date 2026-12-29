@@ -595,14 +595,17 @@ try {
     if (url.includes('/messages/t/') && !url.endsWith('/messages/t/')) globalThis.__messengerOpens.push(tab.id);
   }), true)`);
 
-  // The send scenarios are slow (each send really waits), and the groups below do not depend on each other. PART=1..6
-  // runs one group, so six processes can cover them in parallel; without PART everything runs.
+  // The send scenarios are slow (each send really waits), and the groups below do not depend on each other. PART=1..7
+  // runs one group, so seven processes can cover them in parallel; without PART everything runs.
   const part = (number) => !process.env.PART || process.env.PART === String(number);
   if (part(1)) {
   // Scenario 1: a normal run sends to both unsent contacts, marks each sent exactly once, and empties the bulk list.
   sentIds.clear();
   // The displayed list follows the composed message, so the composer must hold the one this run sends.
   await evaluate(dashboard, `(document.querySelector('#bulk-message-text').value = 'Chào', document.querySelector('#bulk-message-image').value = '', true)`);
+  // Is the contact still in the table when the backend has answered, and gone after that?
+  await evaluate(dashboard, `(() => { globalThis.__order = []; const save = BananaCrmApi.markSent; BananaCrmApi.markSent = async (...args) => {
+    const answer = await save(...args); __order.push(args[1] + ' ' + !!document.querySelector('#bulk-contacts-body input[value="' + args[1] + '"]')); return answer; }; })()`);
   const markSentBefore1 = crmRequests.filter((item) => item.method === 'POST' && /\/mark-sent$/.test(item.url)).length;
   await evaluate(dashboard, `(globalThis.__run1 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:2,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run1 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run1'), (value) => value === true);
@@ -615,6 +618,9 @@ try {
     || bulkAfterRun1.rows !== 0 || !bulkAfterRun1.status.includes('2') || bulkAfterRun1.contactCount !== '0') {
     throw Error('Bulk send scenario 1 (normal run) failed: ' + JSON.stringify({ markSentDuring1, bulkAfterRun1 }));
   }
+  const order = await evaluate(dashboard, `__order.sort().join() + ' gone ' + [...runGone].sort().join()`);
+  if (order !== '111 true,222 true gone 111,222') throw Error('A contact left the table before the backend saved the send: ' + order);
+  console.log('Bulk send: a contact leaves the table only after the backend has saved the send');
   console.log('Bulk send: run() sends to both unsent contacts, marks each sent once, empties the contact list and resyncs the displayed counts');
 
   // Scenario 2: the backend's mark-sent fails every time. The message already went out for contact 1, so the exhausted
@@ -624,6 +630,8 @@ try {
   const opensBefore2 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
   await evaluate(dashboard, `(globalThis.__run2 = null, BananaBulkSend.run({text:'Chào',image:null,recipientCount:2,messagesPerContact:1,delaySeconds:0.05}).then(() => { globalThis.__run2 = true; }), true)`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run2'), (value) => value === true);
+  const kept2 = await evaluate(dashboard, `runGone.size === 0 && !!document.querySelector('#bulk-contacts-body input[value="111"]')`);
+  if (!kept2) throw Error('A contact whose send the backend did not save left the table');
   failMarkSent = false;
   const opensAfter2 = (await evaluate(popup, 'globalThis.__messengerOpens')).length;
   const statusClass2 = await evaluate(dashboard, `document.querySelector('#bulk-status').className`);
@@ -1160,6 +1168,26 @@ try {
     throw Error('Send was not delayed by the required settle time: ' + (sendClickedAt - beforeDelaySend) + 'ms');
   }
   console.log('Bulk send: Send is clicked only after a fixed settle wait following text/image entry');
+  }
+  if (part(7)) {
+  // Page 2 of a run holds A, B, C: each one leaves the table when done, and the next one moves up.
+  const pageTwo = await evaluate(dashboard, `(() => {
+    const queue = Array.from({ length: 23 }, (_, i) => ({ conversation_id: 'q' + i, contact_name: i < 20 ? 'Khách ' + i : 'ABC'[i - 20] }));
+    const shown = () => bulkPageInfo.textContent + ' ' + [...bulkContactsBody.querySelectorAll('.contact-name')].map((cell) => cell.textContent).join('') + ' ' + bulkContactCount.textContent;
+    running = true; runGone.clear(); runFailed.clear(); bulkTotalUnsent = 3; bulkContactCount.textContent = '3';
+    const steps = [];
+    for (const index of [20, 21, 22]) { showRunAt(queue, index); steps.push(shown()); removeContactRow('q' + index); }
+    running = false; runGone.clear(); return steps; })()`);
+  if (JSON.stringify(pageTwo) !== JSON.stringify(['Trang 2 / 2 ABC 3', 'Trang 2 / 2 BC 2', 'Trang 2 / 2 C 1'])) throw Error('Sent contacts stay on page 2: ' + JSON.stringify(pageTwo));
+  console.log('Bulk send: sent contacts leave the table on page 2 too, and the next one moves up');
+
+  // Schedule: saving inside its hours starts it, it goes through the list, and without an end time it then turns off.
+  await evaluate(dashboard, `(bulkSelected.clear(), bulkSelected.set('222', {}), true)`); // one ticked contact: the schedule is for that one only
+  bulk = await bulkScenario(`(document.querySelector('#bulk-message-text').value = 'Theo giờ', document.querySelector('#schedule-start').value = '00:00', document.querySelector('#schedule-end').value = '', document.querySelector('#bulk-delay-seconds').value = 10, document.querySelector('#schedule-save').click())`);
+  await new Promise((done) => setTimeout(done, 500));
+  const scheduleLeft = await evaluate(popup, `chrome.storage.local.get(['banana.schedule.messenger', 'banana.unrecorded.messenger'])`);
+  expectBulk('a saved schedule sends to the ticked contact and turns itself off without an end time', { ...bulk, scheduleLeft },
+    bulk.marked === '222' && savedMessage().startsWith('Theo giờ') && !scheduleLeft['banana.schedule.messenger'] && !Object.keys(scheduleLeft['banana.unrecorded.messenger']).length);
   }
   if (part(5)) {
   // Chrome start: with the setting on, Messenger opens by itself and the newest 250 are saved; with it off nothing opens.

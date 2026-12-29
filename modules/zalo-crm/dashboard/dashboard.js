@@ -118,12 +118,30 @@ async function loadCustomers(wanted) {
     return false;
   }
 }
+// While a run is on, the table shows the run's own queue: the page of the customer at index, without those already sent to
+// or blocked, so the next customer moves up. Pages are cut from the whole queue, so nobody jumps between pages.
+const runGone = new Set(); // customer_ids that left the list
+const runFailed = new Set(); // not sent, still in the list
+let sendingId = null;
+function showRunAt(queue, index) {
+  loadId++; // a list still loading must not replace the queue
+  sendingId = queue[index].customer_id;
+  page = Math.floor(index / PER_PAGE) + 1;
+  lastPage = Math.ceil(queue.length / PER_PAGE);
+  customers = queue.slice((page - 1) * PER_PAGE, page * PER_PAGE).filter((customer) => !runGone.has(customer.customer_id));
+  renderCustomers();
+}
+function removeCustomer(id) {
+  selected.delete(id);
+  runGone.add(id);
+  total = Math.max(0, total - 1);
+}
 function renderCustomers() {
   $("customer-count").textContent = String(total);
   $("pager").hidden = lastPage <= 1;
   $("page-info").textContent = t("crm.page", { page, last: lastPage });
-  $("prev-page").disabled = page <= 1;
-  $("next-page").disabled = page >= lastPage;
+  $("prev-page").disabled = running || page <= 1;
+  $("next-page").disabled = running || page >= lastPage;
   $("customers").replaceChildren(...customers.map((customer) => {
     const row = document.createElement("tr");
     const box = Object.assign(document.createElement("input"), { type: "checkbox", value: customer.customer_id });
@@ -135,6 +153,10 @@ function renderCustomers() {
       cell.append(content);
       return cell;
     });
+    if (running) {
+      row.classList.toggle("sending-now", customer.customer_id === sendingId);
+      if (runFailed.has(customer.customer_id)) cells[1].append(Object.assign(document.createElement("small"), { className: "run-mark", textContent: t("crm.bulk.markFailed") }));
+    }
     row.append(...cells);
     return row;
   }));
@@ -215,9 +237,24 @@ async function retry(action) {
 }
 
 // ---- The run ----
-async function run({ text, image, key, contacts, count, listFilters }) {
+let deadline = Infinity; // the end time of a scheduled run
+const ended = () => stopRequested || Date.now() >= deadline;
+// until: a scheduled run, which goes through the whole list (only: just these ids of it) up to that time. It resolves to
+// true when the day's sending is over, and to nothing when it did not get to start and is to be tried again.
+function run(options) {
+  if (running) return Promise.resolve();
+  // The same page open twice must not send twice.
+  return navigator.locks.request("banana.run.zalo", { ifAvailable: true }, (lock) => {
+    if (lock) return runLocked(options);
+    if (!options.until) status(t("crm.bulk.busy"), "error");
+  });
+}
+async function runLocked({ text, image, key, contacts = [], count, listFilters, until, only }) {
   if (running) return;
   running = true;
+  deadline = until || Infinity;
+  runGone.clear();
+  runFailed.clear();
   stopRequested = reportShown = false;
   $("stop-button").disabled = false;
   renderSend();
@@ -240,79 +277,105 @@ async function run({ text, image, key, contacts, count, listFilters }) {
   };
   try {
     progress(0);
-    queue = contacts.length ? contacts.filter((customer) => customer.last_sent_message_key !== key) : await fetchFirst(count, key, listFilters);
+    sentToday = await BananaZaloSettings.sentToday(); // the page may be open since yesterday
+    if (until) {
+      const held = await BananaSchedule.held("zalo");
+      if (leftToday()) {
+        const list = await fetchFirst(Infinity, key, listFilters);
+        total = list.length; // the list on screen may be another message's
+        queue = list.filter(({ customer_id: id }) => held[id] !== key && (!only || only.includes(id)));
+      }
+    } else queue = contacts.length ? contacts.filter((customer) => customer.last_sent_message_key !== key) : await fetchFirst(count, key, listFilters);
     for (const customer of contacts) if (!queue.includes(customer)) fail(t("crm.bulk.sameMessage", { name: customer.name }));
     queue = queue.slice(0, leftToday());
-    if (!queue.length) { report(t(leftToday() ? "zalo.noneLeft" : "zalo.limitReached", { limit: settings.dailyLimit }), "error"); return; }
-    zalo = await openZalo();
+    if (!queue.length) { report(t(leftToday() ? "zalo.noneLeft" : "zalo.limitReached", { limit: settings.dailyLimit }), "error"); return true; }
     let inARow = 0;
     for (const [index, customer] of queue.entries()) {
-      if (stopRequested) break;
+      if (ended()) break;
       const { customer_id: id, name, phone } = customer;
+      showRunAt(queue, index);
       progress(index);
-      status(t("zalo.sending", { name, phone }));
-      await chrome.tabs.update(zalo.id, { active: true }); // a hidden tab is throttled and cannot take a paste
-      await prepareZalo(zalo.id);
-      let result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_FIND_PHONE", phone, accountName: settings.accountName, searchMs: settings.searchSeconds * 1000 })
-        .catch(() => null) || { ok: false, error: "zalo-search-failed" };
-      if (result.ok) {
-        // Before sending: if the backend is down, stop while nothing has gone out.
-        await retry(() => BananaZaloApi.saveProfile(settings, id, { name: result.name, avatar: result.avatar, accountName: settings.accountName }));
-        if (stopRequested) break;
-        sendClicked = false;
-        result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_SEND", uid: result.uid, phone, text, image, sendMs: settings.sendSeconds * 1000 }).catch(() => null);
-        if (!result) {
-          await wait(200); // the click marker can land just after the tab's channel is gone
-          result = { ok: false, error: sendClicked ? "send-uncertain" : "send-channel-lost" };
-        }
-      }
-      const reason = result.ok ? "" : errorText(new Error(result.error));
-      if (result.ok || result.error === "send-uncertain") {
-        unmarked = customer;
-        const attempt = crypto.randomUUID();
-        await retry(() => BananaZaloApi.markSent(settings, id, attempt, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"), key));
-        unmarked = null;
-        await BananaZaloSettings.countSent();
-        sentToday = await BananaZaloSettings.sentToday();
-        sent++;
-        inARow = 0;
-        selected.delete(id);
-        if (!result.ok) fail(t("zalo.uncertain", { name }));
-      } else if (HALT_ERRORS.includes(result.error)) {
-        throw new Error(result.error);
-      } else {
-        inARow++;
-        if (!BLOCKED_ERRORS.includes(result.error)) fail(t("crm.bulk.skip", { name, error: reason }));
-        else {
-          try {
-            await BananaZaloApi.markBlocked(settings, id, BananaI18n.vi(result.error === "recipient-unavailable" ? "zalo.refused" : "crm.err." + result.error));
-            selected.delete(id);
-            fail(t("crm.markedBlocked", { name, error: reason }));
-          } catch (error) {
-            fail(t("crm.markBlockedFailed", { name, error: reason, saveError: errorText(error) }));
+      const endTurn = await BananaSchedule.takeTurn();
+      try {
+        if (ended()) break; // while waiting for the turn
+        zalo ||= await openZalo();
+        status(t("zalo.sending", { name, phone }));
+        await chrome.tabs.update(zalo.id, { active: true }); // a hidden tab is throttled and cannot take a paste
+        await prepareZalo(zalo.id);
+        let result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_FIND_PHONE", phone, accountName: settings.accountName, searchMs: settings.searchSeconds * 1000 })
+          .catch(() => null) || { ok: false, error: "zalo-search-failed" };
+        if (result.ok) {
+          // Before sending: if the backend is down, stop while nothing has gone out.
+          await retry(() => BananaZaloApi.saveProfile(settings, id, { name: result.name, avatar: result.avatar, accountName: settings.accountName }));
+          if (ended()) break;
+          await BananaSchedule.hold("zalo", id, key);
+          sendClicked = false;
+          result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_SEND", uid: result.uid, phone, text, image, sendMs: settings.sendSeconds * 1000 }).catch(() => null);
+          if (!result) {
+            await wait(200); // the click marker can land just after the tab's channel is gone
+            result = { ok: false, error: sendClicked ? "send-uncertain" : "send-channel-lost" };
           }
         }
-        if (inARow >= settings.stopAfter && index < queue.length - 1) { report(t("zalo.tooManyFailures", { count: inARow }), "error"); return; }
-      }
-      progress(index + 1);
-      if (stopRequested || index === queue.length - 1) break;
-      if (ownTab) await chrome.tabs.update(ownTab.id, { active: true }); // the countdown and Stop are here
-      const until = Date.now() + (settings.delayMin + Math.random() * (settings.delayMax - settings.delayMin)) * 1000;
-      for (let left; (left = until - Date.now()) > 0 && !stopRequested;) {
+        const reason = result.ok ? "" : errorText(new Error(result.error));
+        if (result.ok || result.error === "send-uncertain") {
+          unmarked = customer;
+          const attempt = crypto.randomUUID();
+          await retry(() => BananaZaloApi.markSent(settings, id, attempt, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"), key));
+          unmarked = null;
+          await BananaSchedule.release("zalo", id);
+          await BananaZaloSettings.countSent();
+          sentToday = await BananaZaloSettings.sentToday();
+          sent++;
+          inARow = 0;
+          removeCustomer(id);
+          if (!result.ok) fail(t("zalo.uncertain", { name }));
+        } else if (HALT_ERRORS.includes(result.error)) {
+          await BananaSchedule.release("zalo", id);
+          throw new Error(result.error);
+        } else {
+          await BananaSchedule.release("zalo", id);
+          inARow++;
+          runFailed.add(id);
+          if (!BLOCKED_ERRORS.includes(result.error)) fail(t("crm.bulk.skip", { name, error: reason }));
+          else {
+            try {
+              await BananaZaloApi.markBlocked(settings, id, BananaI18n.vi(result.error === "recipient-unavailable" ? "zalo.refused" : "crm.err." + result.error));
+              removeCustomer(id);
+              fail(t("crm.markedBlocked", { name, error: reason }));
+            } catch (error) {
+              fail(t("crm.markBlockedFailed", { name, error: reason, saveError: errorText(error) }));
+            }
+          }
+          if (inARow >= settings.stopAfter && index < queue.length - 1) { report(t("zalo.tooManyFailures", { count: inARow }), "error"); return true; }
+        }
+        progress(index + 1);
+        showRunAt(queue, Math.min(index + 1, queue.length - 1)); // the next customer, on its page
+        if (ended() || index === queue.length - 1) break;
+        if (ownTab) await chrome.tabs.update(ownTab.id, { active: true }); // the countdown and Stop are here
+      } finally { endTurn(); }
+      const pauseEnd = Date.now() + (settings.delayMin + Math.random() * (settings.delayMax - settings.delayMin)) * 1000;
+      for (let left; (left = pauseEnd - Date.now()) > 0 && !ended();) {
         $("next").textContent = t("crm.bulk.next", { seconds: Math.ceil(left / 1000) });
         await wait(Math.min(left, 1000));
       }
       $("next").textContent = "";
     }
     if (stopRequested) report(t("crm.bulk.stopped", { sent, total: queue.length }));
+    else if (ended()) report(t("crm.schedule.timeUp", { sent, total: queue.length }), "success");
     else report(t("crm.bulk.done", { sent, total: queue.length }), "success");
+    return true;
   } catch (error) {
     halted = true;
     report(unmarked ? t("crm.bulk.haltedAfterSend", { name: unmarked.name, error: errorText(error) }) : t("crm.bulk.halted", { error: errorText(error) }), "error");
+    return queue.length > 0; // the list could not be loaded: a scheduled run tries again
   } finally {
     running = false;
-    if (ownTab) await chrome.tabs.update(ownTab.id, { active: true }).catch(() => {});
-    if (zalo?.created && !halted) await chrome.tabs.remove(zalo.id).catch(() => {});
+    if (zalo) {
+      const endTurn = await BananaSchedule.takeTurn();
+      if (ownTab) await chrome.tabs.update(ownTab.id, { active: true }).catch(() => {});
+      if (zalo.created && !halted) await chrome.tabs.remove(zalo.id).catch(() => {});
+      endTurn();
+    }
     $("next").textContent = "";
     await loadCustomers(1);
     renderSend();
@@ -321,7 +384,8 @@ async function run({ text, image, key, contacts, count, listFilters }) {
 
 // ---- Wiring ----
 let confirmed = null;
-$("bulk-send-button").addEventListener("click", async () => {
+// The message on screen, or nothing after saying what is missing.
+async function composeRun() {
   if (running) return;
   if (!settings.accountName || !settings.apiBase || !settings.token) {
     $("settings").open = true;
@@ -331,6 +395,11 @@ $("bulk-send-button").addEventListener("click", async () => {
   let message;
   try { message = await composed(); } catch { status(t("crm.bulk.imageError"), "error"); return; }
   if (!message.key) { BananaForm.markInvalid($("message-text")); status(t("crm.sendEmpty"), "error"); $("message-text").focus(); return; }
+  return message;
+}
+$("bulk-send-button").addEventListener("click", async () => {
+  const message = await composeRun();
+  if (!message) return;
   reportShown = false;
   sentToday = await BananaZaloSettings.sentToday();
   if (!leftToday()) { status(t("zalo.limitReached", { limit: settings.dailyLimit }), "error"); renderSend(); return; }
@@ -392,4 +461,14 @@ BananaI18n.onChange(() => { renderCustomers(); if (!running) status(""); });
 void loadSettings().then(async () => {
   if (settings.accountName && settings.apiBase && settings.token) await loadCustomers(1);
   else { $("settings").open = true; renderCustomers(); }
+  await BananaSchedule.bind({
+    name: "zalo",
+    run,
+    async compose() {
+      const message = await composeRun();
+      return message && { ...message, listFilters: filters(), only: selected.size ? [...selected.keys()] : null };
+    },
+    describe: ({ only, listFilters }) => [only ? t("crm.bulk.targetSelected", { count: only.length }) : t("crm.schedule.everyone"),
+      listFilters.weeks && $("period").querySelector(`[value="${listFilters.weeks}"]`)?.textContent, listFilters.search && t("crm.schedule.search", { search: listFilters.search })].filter(Boolean).join(" · ")
+  });
 });

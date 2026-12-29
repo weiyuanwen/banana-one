@@ -132,6 +132,16 @@
               <button class="button secondary" id="bulk-single-send-button" data-i18n="crm.bulk.singleSend">Gửi tới link này</button>
               <div class="status" id="bulk-single-status" role="status" aria-live="polite"></div>
             </details>
+            <details class="bulk-single" id="schedule-form">
+              <summary data-i18n="crm.schedule.heading">Hẹn giờ</summary>
+              <p class="hint" data-i18n="crm.schedule.hint"></p>
+              <label class="field"><span data-i18n="crm.schedule.start">Giờ bắt đầu</span><input type="time" id="schedule-start"></label>
+              <label class="field"><span data-i18n="crm.schedule.end">Giờ kết thúc (có thể bỏ trống)</span><input type="time" id="schedule-end"></label>
+              <button class="button secondary" id="schedule-save" data-i18n="crm.schedule.save">Lưu</button>
+              <p class="schedule-summary" id="schedule-summary" hidden></p>
+              <button class="link-button" id="schedule-off" data-i18n="crm.schedule.off" hidden>Tắt hẹn giờ</button>
+              <div class="status" id="schedule-status" role="status" aria-live="polite"></div>
+            </details>
           </div>
           <div id="bulk-progress" hidden>
             <p class="bulk-target" id="bulk-progress-count"></p>
@@ -161,6 +171,7 @@
   <script src="../services/crm-api.js"></script>
   <script src="../i18n.js"></script>
   <script src="../../../core/form.js"></script>
+  <script src="../../../core/schedule.js"></script>
   <script src="dashboard.js"></script>
   <script src="bulk-send.js"></script>
 </body>
