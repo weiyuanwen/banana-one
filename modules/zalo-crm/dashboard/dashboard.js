@@ -33,6 +33,7 @@ function status(message, kind = "") {
 
 function errorText(error) {
   const code = error?.message || "";
+  if (code === "api-network" && !navigator.onLine) return t("crm.err.offline");
   if (code === "not-configured") return t("zalo.notReady");
   if (code === "site-permission-required") return t("crm.err.zalo-permission");
   if (code === "recipient-unavailable") return t("zalo.refused");
@@ -212,29 +213,33 @@ async function openZalo() {
   const [existing] = await chrome.tabs.query({ url: ZALO_URL + "*" });
   const tab = existing || await chrome.tabs.create({ url: ZALO_URL, active: true });
   await chrome.tabs.update(tab.id, { active: true });
+  await loaded(tab.id);
+  return { id: tab.id, created: !existing };
+}
+async function loaded(tabId) {
   for (let i = 0; i < 100; i++) {
-    const now = await chrome.tabs.get(tab.id);
+    const now = await chrome.tabs.get(tabId);
     if (now.status === "complete" && now.url?.startsWith("https:")) break;
     await wait(200);
   }
-  return { id: tab.id, created: !existing };
 }
 async function prepareZalo(tabId) {
   const { url } = await chrome.tabs.get(tabId);
   if (!url?.startsWith(ZALO_URL)) throw new Error("zalo-not-ready"); // signed out: Zalo moves the tab to its login page
   if (!await BananaSites.contains(BananaSites.siteForUrl(url))) throw new Error("zalo-permission");
   const ping = await chrome.tabs.sendMessage(tabId, { type: "BANANA_PING" }).catch(() => null);
-  if (!ping?.ok) await chrome.scripting.executeScript({ target: { tabId }, files: BananaSites.FILES });
+  if (ping?.ok) return;
+  const inject = () => chrome.scripting.executeScript({ target: { tabId }, files: BananaSites.FILES });
+  try { await inject(); }
+  catch { // Chrome's own "no internet" page is in the tab: load Zalo again
+    await chrome.tabs.reload(tabId);
+    await wait(500);
+    await loaded(tabId);
+    if (!(await chrome.tabs.sendMessage(tabId, { type: "BANANA_PING" }).catch(() => null))?.ok) await inject();
+  }
 }
 let sendClicked = false;
 chrome.runtime.onMessage.addListener((message) => { if (message.type === "ZALO_SEND_CLICKED") sendClicked = true; });
-
-async function retry(action) {
-  for (let tries = 1; ; tries++) {
-    try { return await action(); }
-    catch (error) { if (tries >= 3) throw error; await wait(500); }
-  }
-}
 
 // ---- The run ----
 let deadline = Infinity; // the end time of a scheduled run
@@ -290,37 +295,64 @@ async function runLocked({ text, image, key, contacts = [], count, listFilters, 
     queue = queue.slice(0, leftToday());
     if (!queue.length) { report(t(leftToday() ? "zalo.noneLeft" : "zalo.limitReached", { limit: settings.dailyLimit }), "error"); return true; }
     let inARow = 0;
-    for (const [index, customer] of queue.entries()) {
+    let gaveUp = false; // no connection for too long
+    const net = BananaNet.addresses(settings.apiBase, ZALO_URL);
+    const showOwnTab = async () => { if (ownTab) await chrome.tabs.update(ownTab.id, { active: true }); }; // the countdown and Stop are here
+    const waitForNet = (show) => BananaNet.waitOnline(net, { stopped: () => stopRequested, until, onWait: async () => {
+      status(t("crm.bulk.offline"));
+      if (show) await showOwnTab();
+    } });
+    for (let index = 0; index < queue.length; index++) {
+      const customer = queue[index];
       if (ended()) break;
       const { customer_id: id, name, phone } = customer;
       showRunAt(queue, index);
       progress(index);
+      if (!await waitForNet()) { gaveUp = true; break; }
       const endTurn = await BananaSchedule.takeTurn();
       try {
         if (ended()) break; // while waiting for the turn
-        zalo ||= await openZalo();
-        status(t("zalo.sending", { name, phone }));
-        await chrome.tabs.update(zalo.id, { active: true }); // a hidden tab is throttled and cannot take a paste
-        await prepareZalo(zalo.id);
-        let result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_FIND_PHONE", phone, accountName: settings.accountName, searchMs: settings.searchSeconds * 1000 })
-          .catch(() => null) || { ok: false, error: "zalo-search-failed" };
-        if (result.ok) {
-          // Before sending: if the backend is down, stop while nothing has gone out.
-          await retry(() => BananaZaloApi.saveProfile(settings, id, { name: result.name, avatar: result.avatar, accountName: settings.accountName }));
-          if (ended()) break;
-          await BananaSchedule.hold("zalo", id, key);
-          sendClicked = false;
-          result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_SEND", uid: result.uid, phone, text, image, sendMs: settings.sendSeconds * 1000 }).catch(() => null);
-          if (!result) {
-            await wait(200); // the click marker can land just after the tab's channel is gone
-            result = { ok: false, error: sendClicked ? "send-uncertain" : "send-channel-lost" };
+        let result;
+        let thrown = null;
+        const started = Date.now();
+        sendClicked = false;
+        try {
+          zalo ||= await openZalo();
+          status(t("zalo.sending", { name, phone }));
+          await chrome.tabs.update(zalo.id, { active: true }); // a hidden tab is throttled and cannot take a paste
+          await prepareZalo(zalo.id);
+          result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_FIND_PHONE", phone, accountName: settings.accountName, searchMs: settings.searchSeconds * 1000 })
+            .catch(() => null) || { ok: false, error: "zalo-search-failed" };
+          if (result.ok) {
+            // Before sending: if the backend is down, stop while nothing has gone out.
+            await BananaNet.save(() => BananaZaloApi.saveProfile(settings, id, { name: result.name, avatar: result.avatar, accountName: settings.accountName }), net, () => false);
+            if (ended()) break;
+            await BananaSchedule.hold("zalo", id, key);
+            result = await chrome.tabs.sendMessage(zalo.id, { type: "ZALO_SEND", uid: result.uid, phone, text, image, sendMs: settings.sendSeconds * 1000 }).catch(() => null);
+            if (!result) {
+              await wait(200); // the click marker can land just after the tab's channel is gone
+              result = { ok: false, error: sendClicked ? "send-uncertain" : "send-channel-lost" };
+            }
           }
+        } catch (error) {
+          thrown = error; // before anything was sent
+          result = { ok: false, error: error.message };
         }
+        result = await BananaNet.judge(result, started, net, sendClicked);
+        if (result.error === "offline") { // not this customer's fault: again once there is a connection
+          await BananaSchedule.release("zalo", id);
+          await showOwnTab();
+          index--;
+          continue;
+        }
+        if (thrown) throw thrown;
         const reason = result.ok ? "" : errorText(new Error(result.error));
         if (result.ok || result.error === "send-uncertain") {
           unmarked = customer;
           const attempt = crypto.randomUUID();
-          await retry(() => BananaZaloApi.markSent(settings, id, attempt, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"), key));
+          // Zalo stays open until the connection is back, so it can still deliver what was clicked.
+          if (!result.ok && await waitForNet(true)) await wait(BananaNet.SETTLE_MS);
+          await BananaNet.save(() => BananaZaloApi.markSent(settings, id, attempt, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"), key), net, () => waitForNet(true));
           unmarked = null;
           await BananaSchedule.release("zalo", id);
           await BananaZaloSettings.countSent();
@@ -351,7 +383,7 @@ async function runLocked({ text, image, key, contacts = [], count, listFilters, 
         progress(index + 1);
         showRunAt(queue, Math.min(index + 1, queue.length - 1)); // the next customer, on its page
         if (ended() || index === queue.length - 1) break;
-        if (ownTab) await chrome.tabs.update(ownTab.id, { active: true }); // the countdown and Stop are here
+        await showOwnTab();
       } finally { endTurn(); }
       const pauseEnd = Date.now() + (settings.delayMin + Math.random() * (settings.delayMax - settings.delayMin)) * 1000;
       for (let left; (left = pauseEnd - Date.now()) > 0 && !ended();) {
@@ -362,6 +394,7 @@ async function runLocked({ text, image, key, contacts = [], count, listFilters, 
     }
     if (stopRequested) report(t("crm.bulk.stopped", { sent, total: queue.length }));
     else if (ended()) report(t("crm.schedule.timeUp", { sent, total: queue.length }), "success");
+    else if (gaveUp) report(t("crm.bulk.offlineGaveUp", { sent, total: queue.length }), "error");
     else report(t("crm.bulk.done", { sent, total: queue.length }), "success");
     return true;
   } catch (error) {
@@ -377,7 +410,10 @@ async function runLocked({ text, image, key, contacts = [], count, listFilters, 
       endTurn();
     }
     $("next").textContent = "";
+    const shown = reportShown;
+    reportShown = true; // a list that cannot be loaded must not replace what the run just reported
     await loadCustomers(1);
+    reportShown = shown;
     renderSend();
   }
 }

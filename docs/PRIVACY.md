@@ -20,6 +20,8 @@ The extension stores authorized website origins, page URLs (including query stri
 
 Text edits, campaign overrides and settings stay in your browser. Messenger Sales and Zalo Sales send the data listed above, together with the access token and profile name, only to the backend address you enter in its settings, which is normally your own business's CRM, and only when you run a scan or a bulk send, during the hours of a schedule you saved and have not turned off, or after your first scan when Messenger opens. If you turn on the option to open Messenger when Chrome starts (off by default), the extension opens Messenger by itself at that moment and sends the same contact data for the newest 250 conversations. Banana One's developer does not receive this data. The extension does not use analytics, does not sell user data, and does not use browsing data for advertising. Its use of data is limited to the features described above.
 
+Before and after each message it sends, and when saving or loading stops during a scan, the extension checks the internet connection with an empty request to your backend address and to the site in use (Facebook or Zalo). That request carries no contact data, cookies or token.
+
 ## Control and deletion
 
 You can remove saved text edits in the popup, reset a campaign in Facebook Ads or TikTok Ads, and revoke a website's access in Chrome's extension settings (Details → Site access). Revoking access to facebook.com also stops Messenger scanning. Clearing the Messenger Sales settings stops data from being sent. Contacts already sent to your backend are kept under that backend's own policies. To delete all locally stored extension data, remove the extension in Chrome.

@@ -18,6 +18,7 @@ const people = { '0901000001': { uid: '11', name: 'Lan\u00a0Zalo' }, '0901000002
   '0901000004': { uid: '44', name: 'Kín', noComposer: true }, '0901000005': { uid: '55', name: 'Nháp', draft: 'đang viết dở' }, '0901000006': { uid: '66', name: 'Kẹt', stuck: true } };
 let options = {};
 const sends = [];
+let netDown = false; // Wi-Fi without internet: every connection to Zalo and the CRM is cut
 let loads = 0;
 const zaloPage = () => `<!doctype html><meta charset="utf-8"><title>${options.account ?? 'Zalo - Shop Test'}</title>
 <div class="group-search"><input id="contact-search-input" type="text"></div><div id="results"></div>
@@ -50,8 +51,10 @@ function compose(text) { if (text === null) { $('#foot').innerHTML = ''; return;
 function read() { return [...$('#richInput').children].map((d) => d.textContent).join('\\n').trim(); }
 </script>`;
 const zalo = createHttpsServer({ key: readFileSync(join(work, 'key.pem')), cert: readFileSync(join(work, 'cert.pem')) }, (req, res) => {
+  if (options.dropOnLoad && req.url === '/') { options.dropOnLoad = false; netDown = true; }
+  if (netDown) return req.socket.destroy();
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  if (req.url.startsWith('/sent')) { sends.push({ ...Object.fromEntries(new URL(req.url, 'https://x').searchParams), at: Date.now() }); return res.end(); }
+  if (req.url.startsWith('/sent')) { sends.push({ ...Object.fromEntries(new URL(req.url, 'https://x').searchParams), at: Date.now() }); if (options.dropOnSend) { options.dropOnSend = false; netDown = true; } return res.end(); }
   if (req.url !== '/') { res.statusCode = 404; return res.end(); }
   loads++;
   res.end(zaloPage());
@@ -65,6 +68,8 @@ let calls = [];
 let blocked = new Map();
 let down = '';
 const api = createServer((req, res) => {
+  if (netDown) return req.socket.destroy();
+  if (req.method === 'HEAD') { res.statusCode = 404; return res.end(); } // the connection check: any answer will do
   for (const [name, value] of [['Origin', '*'], ['Headers', 'authorization, content-type, accept'], ['Methods', 'GET, POST']]) res.setHeader('Access-Control-Allow-' + name, value);
   if (req.method === 'OPTIONS') { res.statusCode = 204; return res.end(); }
   let body = '';
@@ -174,7 +179,7 @@ try {
   await evaluate(`BananaSites.authorize(BananaSites.siteForUrl(ZALO_URL))`);
   await closeZalo();
 
-  // PART=1..4 runs one group, so four processes can cover them at once; without PART everything runs.
+  // PART=1..5 runs one group, so five processes can cover them at once; without PART everything runs.
   const part = (number) => !process.env.PART || process.env.PART === String(number);
   if (part(1)) {
   // Is the customer still in the table when the backend has answered, and gone right after?
@@ -365,6 +370,45 @@ try {
   const over = await evaluate(`({ timed, text: document.querySelector('#bulk-status').textContent })`);
   check('a run waits while the other channel sends, and stops at the end time', whileWaiting === 0 && sends.length === 1 && over.timed === true && over.text.includes('Hết giờ hẹn'), { whileWaiting, sends, over });
   check('the schedule can be turned off', !(await stored()).schedule, await stored());
+  }
+  if (part(5)) {
+  // The connection drops: the run waits at that customer and goes on by itself.
+  const offline = `document.querySelector('#bulk-status').textContent.includes('Mất kết nối')`;
+  const outage = async (act) => {
+    const waited = await until(offline, 400);
+    const before = sends.length;
+    await pause(6000); // past one more check
+    const quiet = waited && sends.length === before && await evaluate(`running && !runFailed.size`);
+    await act?.();
+    netDown = false;
+    return quiet;
+  };
+  let quiet;
+  run = await send({ ids: [1, 2, 7], settings: { stopAfter: 1 }, during: { act: async () => { while (!sends.length) await pause(50); await until(`runGone.size === 1`); netDown = true; quiet = await outage(); } } });
+  check('without a connection the run waits, then sends to everybody left, once', quiet && run.sends.map((s) => s.uid).join() === '11,22' && run.sent.join() === '1,2' && run.blocked.map(([id]) => id).join() === '7', { quiet, run });
+
+  await closeZalo();
+  run = await send({ ids: [1], page: { dropOnLoad: true }, during: { act: async () => { quiet = await outage(); } } });
+  check('a Zalo tab that could not load is loaded again and the customer still gets the message', quiet && run.sends.map((s) => s.uid).join() === '11' && run.sent.join() === '1' && !run.blocked.length && run.kind.includes('success'), { quiet, run });
+
+  run = await send({ ids: [1, 2], page: { dropOnSend: true }, during: { act: async () => { quiet = await outage(); } } });
+  check('a connection lost at the click counts as sent, is never repeated, and names the customer to check', quiet && run.sends.map((s) => s.uid).join() === '11,22' && run.sent.join() === '1,2'
+    && run.text.includes('Không chắc Khách 1') && !run.text.includes('Không chắc Khách 2'), { quiet, run });
+
+  run = await send({ ids: [1, 2], settings: { delayMin: 3, delayMax: 3 }, during: { act: async () => { await until(`runGone.size === 1`); netDown = true; quiet = await outage(() => evaluate(`document.querySelector('#stop-button').click()`)); } } });
+  check('Stop works while waiting', quiet && run.sends.length === 1 && run.text.includes('Đã dừng theo yêu cầu'), { quiet, run });
+
+  // A scheduled run waits until its end time and no longer.
+  customers.forEach((customer) => { customer.last_sent_message_key = null; });
+  sends.length = 0;
+  await evaluate(`(globalThis.timed = null, run({ text: 'x', key: 'k', listFilters: {}, only: [1, 2], until: Date.now() + 14000 }).then((v) => { timed = v; }), true)`);
+  await until(`runGone.size === 1`);
+  netDown = true;
+  const waited = await until(offline);
+  await until(`timed !== null`, 200);
+  netDown = false;
+  const over = await evaluate(`({ timed, text: document.querySelector('#bulk-status').textContent })`);
+  check('a scheduled run waits for the connection only until its end time', waited && sends.length === 1 && over.timed === true && over.text.includes('Hết giờ hẹn'), { waited, sends, over });
   }
   if (process.env.BANANA_SCREENSHOT_PATH) {
     await call('Emulation.setDeviceMetricsOverride', { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false }, sessionId);

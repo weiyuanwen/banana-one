@@ -122,6 +122,21 @@
     const known = new Set(stored?.account === accountName ? stored.ids : []);
     let skipped = 0;
 
+    const site = BananaNet.addresses("", location.href);
+    const waitForNet = () => BananaNet.waitOnline(site, { stopped: () => stopRequested, onWait: () => progress(false, true) });
+    // Only a full scan waits for the connection; the automatic one simply runs again the next time.
+    async function sync(batch) {
+      for (let tries = 1; ; tries++) {
+        const result = await chrome.runtime.sendMessage({ type: "MESSENGER_SYNC_BATCH", accountName, contacts: batch });
+        if (result?.ok || result?.error !== "api-network" || !full || stopRequested) return result;
+        if (!await BananaNet.online(site)) {
+          if (!await waitForNet()) return result;
+          tries = 0;
+        } else if (tries >= 3) return result; // there is internet: the CRM itself is the problem
+        else await wait(2000);
+      }
+    }
+
     // Save every BATCH_SIZE new conversations through the background worker (the page's CORS blocks direct API calls),
     // so an interrupted scan keeps what it already found.
     async function flush(all) {
@@ -129,7 +144,7 @@
       const unsaved = [...contacts.values()].filter((contact) => !saved.has(contact.conversation_id));
       for (let index = 0; index + (all ? 1 : BATCH_SIZE) <= unsaved.length; index += BATCH_SIZE) {
         const batch = unsaved.slice(index, index + BATCH_SIZE);
-        const result = await chrome.runtime.sendMessage({ type: "MESSENGER_SYNC_BATCH", accountName, contacts: batch });
+        const result = await sync(batch);
         if (!result || !result.ok) throw new Error((result && result.error) || "sync-failed");
         batch.forEach((contact) => saved.add(contact.conversation_id));
         totals.created += result.created || 0;
@@ -149,7 +164,7 @@
         hiddenRows.push(row);
       }
     }
-    const progress = (waiting = false) => chrome.runtime.sendMessage({ type: "MESSENGER_SCAN_PROGRESS", count: contacts.size, saved: saved.size, waiting }).catch(() => {});
+    const progress = (waiting = false, offline = false) => chrome.runtime.sendMessage({ type: "MESSENGER_SCAN_PROGRESS", count: contacts.size, saved: saved.size, waiting, offline }).catch(() => {});
     const summary = (extra) => ({ count: contacts.size, saved: saved.size, skipped, ...totals, accountName, ...extra });
 
     scroller.scrollTop = 0;
@@ -188,7 +203,13 @@
           idleRounds = contacts.size > lastCount || scroller.scrollHeight > lastHeight ? 0 : idleRounds + 1;
           lastCount = contacts.size;
           lastHeight = Math.max(lastHeight, scroller.scrollHeight);
-          if (idleRounds >= idleLimit) break;
+          if (idleRounds >= idleLimit) {
+            // Nothing new without a connection says nothing about the end of the list.
+            if (!full || await BananaNet.online(site)) break;
+            if (!await waitForNet() && !stopRequested) throw new Error("offline");
+            idleRounds = 0;
+            continue;
+          }
           if (idleRounds % 3 === 2) {
             // Nudge: hidden rows can collapse the list so it no longer scrolls and Messenger never asks for more.
             // Show them again, scroll up a bit and back down so its loader fires; they get re-hidden after the next batch.
@@ -319,6 +340,7 @@
     const send = await poll(findSendButton, 2000);
     // The waits above are long enough for the tab to have moved to another conversation.
     if (wrongConversation()) return { ok: false, error: "conversation-mismatch" };
+    if (!navigator.onLine) return { ok: false, error: "offline" };
     // Fire-and-forget, sent before the click (or Enter): if the tab dies right after clicking (channel lost, sendMessage's
     // promise rejects with no response), this marker is the only evidence the dashboard has that Send was actually
     // clicked, since scanner.js's own return value never arrives in that case.

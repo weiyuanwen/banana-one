@@ -61,6 +61,7 @@ function showTab(name) {
 
 function errorMessage(error) {
   const text = (error && error.message) || "";
+  if (text === "api-network" && !navigator.onLine) return t("crm.err.offline");
   // Codes with a "crm.err.<code>" string of their own (the content script's send errors).
   if (text && t("crm.err." + text) !== "crm.err." + text) return t("crm.err." + text);
   return text === "messenger-not-open" ? t("crm.err.notOpen")
@@ -160,17 +161,20 @@ function renderContacts() {
       send.disabled = true;
       status(t("crm.sendOpening", { name: contact.contact_name }));
       const settings = formSettings();
+      const net = BananaNet.addresses(settings.apiBase, contact.conversation_url);
       try {
+        if (!await BananaNet.online(net)) throw new Error("offline");
+        const started = Date.now();
         const tab = await messengerTab();
         const loaded = waitForMessengerTab(tab.id);
         await chrome.tabs.update(tab.id, { url: contact.conversation_url, active: true });
         await loaded;
-        const result = await chrome.tabs.sendMessage(tab.id, {
+        const result = await BananaNet.judge(await chrome.tabs.sendMessage(tab.id, {
           type: "SEND_MESSENGER_MESSAGE",
           text,
           accountName: settings.accountName, // under another profile a missing composer says nothing about this contact
           conversationId: contact.conversation_id
-        }).catch(() => ({ ok: false, error: "send-uncertain" }));
+        }).catch(() => ({ ok: false, error: "send-uncertain" })), started, net);
         if (!result || !result.ok) throw new Error((result && result.error) || "send-failed");
         status(t("crm.sendDone", { name: contact.contact_name }), "success");
         input.value = "";
@@ -188,7 +192,7 @@ function renderContacts() {
           }
           return;
         }
-        status(["send-uncertain", "account-mismatch"].includes(error.message) ? errorMessage(error) : t("crm.sendFailed"), "error");
+        status(["send-uncertain", "account-mismatch", "offline"].includes(error.message) ? errorMessage(error) : t("crm.sendFailed"), "error");
       } finally {
         send.disabled = false;
       }
@@ -311,7 +315,7 @@ nextButton.addEventListener("click", () => loadContacts(currentPage + 1));
 chrome.runtime.onMessage.addListener((message) => {
   if (message.type === "MESSENGER_SCAN_PROGRESS") {
     if (!stopButton.disabled) {
-      progressText.textContent = t(message.waiting ? "crm.progressWaiting" : "crm.progress", { count: message.count, saved: message.saved });
+      progressText.textContent = t(message.offline ? "crm.progressOffline" : message.waiting ? "crm.progressWaiting" : "crm.progress", { count: message.count, saved: message.saved });
     }
     if (message.saved > lastSavedShown) { lastSavedShown = message.saved; loadContacts(currentPage); }
   }

@@ -149,6 +149,7 @@
       if (!text && sentAfter(start)) return { ok: true }; // the image was sent by the paste itself
       return fail("send-button-not-found");
     }
+    if (!navigator.onLine) return fail("offline");
     const before = newestMessage();
     const noticesBefore = new Set(notices());
     const limited = () => notices().some((notice) => LIMITED.test(notice) && !noticesBefore.has(notice));

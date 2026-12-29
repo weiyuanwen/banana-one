@@ -8,13 +8,15 @@
     try {
       response = await fetch(/^https?:/.test(path) ? path : settings.apiBase + path, {
         ...options,
+        signal: AbortSignal.timeout(60000), // a connection that died without closing would never answer
         headers: { Accept: "application/json", Authorization: "Bearer " + settings.token, ...options.headers }
       });
     } catch {
       throw new Error("api-network");
     }
     if (!response.ok) throw new Error("api-" + response.status);
-    return response.json();
+    try { return await response.json(); }
+    catch (error) { throw error instanceof SyntaxError ? error : new Error("api-network"); } // cut off half way
   }
 
   function syncBatch(settings, accountName, contacts) {

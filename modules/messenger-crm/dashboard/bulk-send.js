@@ -403,12 +403,9 @@ async function sendAllRepeats(tabId, text, image, conversationId, accountName, r
 // attemptId is reused across every retry of the same contact so the (idempotent) backend never records two
 // mark-sent attempts for one send. Exhausting retries throws, which run() treats as a reason to halt the whole
 // run rather than move on: the message already went out, so silently skipping would drop it from tracking.
-async function markSentWithRetry(settings, conversationId, message, key) {
+function markSentWithRetry(settings, conversationId, message, key, net, waitForNet) {
   const attemptId = crypto.randomUUID();
-  for (let tries = 1; ; tries++) {
-    try { return await BananaCrmApi.markSent(settings, conversationId, attemptId, message, key); }
-    catch (error) { if (tries >= 3) throw error; await wait(500); }
-  }
+  return BananaNet.save(() => BananaCrmApi.markSent(settings, conversationId, attemptId, message, key), net, waitForNet);
 }
 
 // The send card shows this panel instead of its form while a run is on.
@@ -495,11 +492,21 @@ async function runLocked({ text, image, contacts = [], recipientCount, messagesP
     }
     let sent = 0;
     let failedInARow = 0;
-    for (const [index, contact] of queue.entries()) {
+    let gaveUp = false; // no connection for too long
+    // show: brings this page, with Stop on it, in front of the tab being sent from.
+    const waitForNet = (net, show) => BananaNet.waitOnline(net, { stopped: () => stopRequested, until, onWait: async () => {
+      progress(t("crm.bulk.offline"));
+      const own = show && await chrome.tabs.getCurrent();
+      if (own) await chrome.tabs.update(own.id, { active: true });
+    } });
+    for (let index = 0; index < queue.length; index++) {
+      const contact = queue[index];
       if (ended()) break;
+      const net = BananaNet.addresses(settings.apiBase, contact.conversation_url);
       const name = contact.contact_name;
       showRunAt(queue, index);
       renderProgress({ done: index, total: queue.length, sent, failed: failures.length });
+      if (!await waitForNet(net)) { gaveUp = true; break; }
       progress(t("crm.bulk.sending", { name, sent, total: queue.length }));
       let tab = null;
       const endTurn = await BananaSchedule.takeTurn();
@@ -507,6 +514,7 @@ async function runLocked({ text, image, contacts = [], recipientCount, messagesP
         if (ended()) break; // while waiting for the turn
         await BananaSchedule.hold("messenger", contact.conversation_id, key);
         let result;
+        const started = Date.now();
         try {
           tab = await openSendTab(contact.conversation_url);
           await BananaMessengerDashboard.waitForMessengerTab(tab.id);
@@ -518,7 +526,13 @@ async function runLocked({ text, image, contacts = [], recipientCount, messagesP
           // sendAllRepeats never throws, so nothing was sent to this contact yet: skip it, not the whole run.
           result = { ok: false, error: error.message, sentCount: 0 };
         }
+        result = await BananaNet.judge(result, started, net);
         const uncertain = result.error === "send-uncertain";
+        if (result.error === "offline" && result.sentCount === 0) { // not this contact's fault: again once there is a connection
+          await BananaSchedule.release("messenger", contact.conversation_id);
+          index--;
+          continue;
+        }
         if (result.sentCount === 0 && !uncertain) {
           await BananaSchedule.release("messenger", contact.conversation_id);
           runFailed.add(contact.conversation_id);
@@ -541,7 +555,9 @@ async function runLocked({ text, image, contacts = [], recipientCount, messagesP
           // At least one repeat sent, or may have: track it as sent even if a later repeat failed. Wrongly treating it
           // as unsent would message the same person again on the next run.
           sentButUnmarked = contact;
-          await markSentWithRetry(settings, contact.conversation_id, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"), key);
+          // The tab stays open until the connection is back, so Messenger can still deliver what was clicked.
+          if (uncertain && await waitForNet(net, true)) await wait(BananaNet.SETTLE_MS);
+          await markSentWithRetry(settings, contact.conversation_id, [text, image && "[Kèm ảnh]"].filter(Boolean).join("\n"), key, net, () => waitForNet(net, true));
           sentButUnmarked = null;
           await BananaSchedule.release("messenger", contact.conversation_id);
           failedInARow = 0;
@@ -564,6 +580,7 @@ async function runLocked({ text, image, contacts = [], recipientCount, messagesP
     }
     if (stopRequested) report(t("crm.bulk.stopped", { sent, total: queue.length }));
     else if (ended()) report(t("crm.schedule.timeUp", { sent, total: queue.length }), "success");
+    else if (gaveUp) report(t("crm.bulk.offlineGaveUp", { sent, total: queue.length }), "error");
     else report(t("crm.bulk.done", { sent, total: queue.length }), "success");
     return true;
   } catch (error) {
@@ -582,7 +599,10 @@ async function runLocked({ text, image, contacts = [], recipientCount, messagesP
     showProgress(false);
     // Resyncs the list/pager/counts with the server (removeContactRow only tracks what this run itself sent;
     // this also re-grounds bulkTotalUnsent if something else changed it server-side meanwhile).
+    const shown = runWarningShown;
+    runWarningShown = true; // a list that cannot be loaded must not replace what the run just reported
     await loadBulkContacts(1);
+    runWarningShown = shown;
   }
 }
 
@@ -693,10 +713,13 @@ bulkSingleSendButton.addEventListener("click", async () => {
   let tab = null;
   const endTurn = await BananaSchedule.takeTurn();
   try {
+    const net = BananaNet.addresses("", bulkSingleLinkInput.value.trim()); // the CRM plays no part here
+    if (!await BananaNet.online(net)) throw new Error("offline");
+    const started = Date.now();
     tab = await openSendTab(bulkSingleLinkInput.value.trim());
     await BananaMessengerDashboard.waitForMessengerTab(tab.id);
     await BananaMessengerDashboard.ensureScanner(await chrome.tabs.get(tab.id));
-    const result = await sendAllRepeats(tab.id, text, image, conversationId, accountName, 1);
+    const result = await BananaNet.judge(await sendAllRepeats(tab.id, text, image, conversationId, accountName, 1), started, net);
     if (!result.ok) throw new Error(result.error);
     bulkSingleStatus(t("crm.bulk.singleSent"), "success");
   } catch (error) {

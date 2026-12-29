@@ -21,12 +21,14 @@ execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days
 const labels = ['Chiến dịch', 'Kết quả', 'Chi phí trên mỗi kết quả', 'Ngân sách', 'Số tiền đã chi tiêu', 'Lượt hiển thị', 'Người tiếp cận'];
 const values = ['Sample campaign', '12', '3', '100', '36', '200', '150'];
 const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')), cert: readFileSync(join(certDir, 'cert.pem')) }, (req, res) => {
+  if (netDown) return req.socket.destroy();
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (req.url.startsWith('/text')) return res.end(textPage);
   if (req.url === '/composer-cleared') { composerClears++; return res.end(''); }
   if (req.url.startsWith('/send-clicked')) {
     sendClickedAt = Date.now();
     lastSend = Object.fromEntries(new URL(req.url, 'https://x').searchParams);
+    if (dropOnSend) { dropOnSend = false; netDown = true; }
     return res.end('');
   }
   if (req.url === '/decoy-clicked') { decoyClicks++; return res.end(''); }
@@ -154,6 +156,8 @@ const bigInboxPage = `<!doctype html><meta charset="utf-8"><script type="applica
   more();
   list.addEventListener('scroll', () => { if (list.scrollTop + list.clientHeight >= list.scrollHeight - 5) more(); });
 }, 2500);</script>`;
+let netDown = false; // Wi-Fi without internet: every connection to Facebook and the CRM is cut
+let dropOnSend = false;
 let hangConversation = null;
 let composerClears = 0;
 let sendClickedAt = 0;
@@ -170,6 +174,8 @@ let failMarkSent = false; // Task 4 scenario: the backend's mark-sent call fails
 let failListAfterMarkSent = false; // The whole backend goes down at the moment mark-sent is called: list requests fail from then on too.
 let listDown = false;
 const crmServer = createServer((req, res) => {
+  if (netDown) return req.socket.destroy();
+  if (req.method === 'HEAD') { res.statusCode = 404; return res.end(); } // the connection check: any answer will do
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, accept');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
@@ -595,8 +601,8 @@ try {
     if (url.includes('/messages/t/') && !url.endsWith('/messages/t/')) globalThis.__messengerOpens.push(tab.id);
   }), true)`);
 
-  // The send scenarios are slow (each send really waits), and the groups below do not depend on each other. PART=1..7
-  // runs one group, so seven processes can cover them in parallel; without PART everything runs.
+  // The send scenarios are slow (each send really waits), and the groups below do not depend on each other. PART=1..8
+  // runs one group, so eight processes can cover them in parallel; without PART everything runs.
   const part = (number) => !process.env.PART || process.env.PART === String(number);
   if (part(1)) {
   // Scenario 1: a normal run sends to both unsent contacts, marks each sent exactly once, and empties the bulk list.
@@ -1192,6 +1198,56 @@ try {
   const scheduleLeft = await evaluate(popup, `chrome.storage.local.get(['banana.schedule.messenger', 'banana.unrecorded.messenger'])`);
   expectBulk('a saved schedule sends to the ticked contact and turns itself off without an end time', { ...bulk, scheduleLeft },
     bulk.marked === '222' && savedMessage().startsWith('Theo giờ') && !scheduleLeft['banana.schedule.messenger'] && !Object.keys(scheduleLeft['banana.unrecorded.messenger']).length);
+  }
+  if (part(8)) {
+  // The connection drops: a run waits at that contact and goes on by itself, and nobody is blocked or sent to twice.
+  const outage = async () => {
+    const waited = await pollUntil(() => evaluate(dashboard, `document.querySelector('#bulk-status').textContent.includes('Mất kết nối')`), Boolean, 200);
+    const hits = conversationHits.length;
+    await new Promise((done) => setTimeout(done, 6000)); // past one more check
+    const quiet = waited && conversationHits.length === hits && await evaluate(dashboard, `running && !runFailed.size`);
+    netDown = false;
+    return quiet;
+  };
+  blocked.clear();
+  sentIds.clear();
+  let dropped = (async () => { await pollUntil(() => sentIds.size, Boolean, 200); netDown = true; return outage(); })();
+  bulk = await bulkScenario({ recipientCount: 2, delaySeconds: 2 });
+  expectBulk('without a connection the run waits, then sends to the contact left', { ...bulk, quiet: await dropped }, await dropped && bulk.marked === '111,222' && bulk.hits.length === 2 && bulk.className.includes('success'));
+
+  // The page is there but its message box never comes, because the connection is gone: not a contact to block.
+  const hitsBefore = conversationHits.length;
+  dropped = (async () => { await pollUntil(() => conversationHits.length > hitsBefore, Boolean, 200); netDown = true; messengerPage = buildMessengerPage(); return outage(); })();
+  bulk = await bulkScenario({}, { composer: false });
+  expectBulk('a message box missing because of the connection blocks nobody, and the contact is tried again', { ...bulk, quiet: await dropped, blocked: [...blocked] }, await dropped && !blocked.size && bulk.marked === '111' && bulk.hits.map((hit) => hit.id).join() === '111,111');
+
+  dropOnSend = true;
+  dropped = outage();
+  bulk = await bulkScenario({ recipientCount: 2 });
+  expectBulk('a connection lost at the click counts as sent, is never repeated, and names the contact to check', { ...bulk, quiet: await dropped }, await dropped && bulk.marked === '111,222' && bulk.hits.length === 2 && bulk.text.includes('Không chắc Khách A') && !bulk.text.includes('Không chắc Khách B'));
+
+  // A full scan waits too, in the middle of the list and at its end, and does not call the list finished.
+  messengerPage = bigInboxPage;
+  await evaluate(popup, `chrome.storage.local.remove('banana.messenger.scanProgress')`);
+  const scanTab = await evaluate(popup, `chrome.tabs.create({ url: '${adsOrigin}/messages/', active: true }).then((tab) => tab.id)`);
+  await new Promise((done) => setTimeout(done, 9000)); // the automatic scan of the newest 100 is over
+  const syncs = () => crmRequests.filter((item) => item.url.endsWith('/contacts/sync')).length;
+  const syncsBefore = syncs();
+  await evaluate(popup, `(globalThis.offlineScan = null, globalThis.scanWaits = 0, chrome.runtime.onMessage.addListener((m) => { if (m.type === 'MESSENGER_SCAN_PROGRESS' && m.offline) scanWaits++; }),
+    chrome.tabs.sendMessage(${scanTab}, { type: 'SCAN_MESSENGER', accountName: 'Test Shop' }).then((r) => { offlineScan = r; }), true)`);
+  await pollUntil(() => syncs() > syncsBefore, Boolean, 300, 20);
+  netDown = true;
+  await pollUntil(() => evaluate(popup, 'scanWaits'), (count) => count === 1, 100);
+  const early = await evaluate(popup, 'offlineScan');
+  netDown = false;
+  await pollUntil(() => syncs() >= syncsBefore + 4, Boolean, 1500, 20);
+  netDown = true;
+  await pollUntil(() => evaluate(popup, 'scanWaits'), (count) => count === 2, 100);
+  const earlyEnd = await evaluate(popup, 'offlineScan');
+  netDown = false;
+  const scanned = await pollUntil(() => evaluate(popup, 'offlineScan'), Boolean, 200);
+  if (early || earlyEnd || !scanned?.ok || scanned.saved !== 400 || await evaluate(popup, 'scanWaits') !== 2) throw Error('Scan without a connection failed: ' + JSON.stringify({ early, earlyEnd, scanned, waits: await evaluate(popup, 'scanWaits') }));
+  console.log('Scan: waits for the connection in the middle and at the end of the list, then saves all', scanned.saved);
   }
   if (part(5)) {
   // Chrome start: with the setting on, Messenger opens by itself and the newest 250 are saved; with it off nothing opens.
