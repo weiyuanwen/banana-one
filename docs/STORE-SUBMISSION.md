@@ -4,16 +4,17 @@
 
 **Name** Banana One – Facebook & Zalo Business Toolkit
 
-Keep the description limited to features in the submitted build (TikTok Ads table editing is locked in 1.4.0; on ads.tiktok.com only Edit page text works). Chrome Web Store requires a single purpose and rejects listings that describe missing features.
+Keep the description limited to features in the submitted build. Chrome Web Store requires a single purpose and rejects listings that describe missing features.
 
 **Summary** Sales and advertising tools for Facebook, Zalo and TikTok Ads: edit page text, adjust Ads Manager display, sync and message Messenger contacts, message past customers on Zalo.
 
 **Description**
 
-Banana One gives businesses that sell and advertise on Facebook, Zalo and TikTok four tools in one popup, in Vietnamese or English:
+Banana One gives businesses that sell and advertise on Facebook, Zalo and TikTok five tools in one popup, in Vietnamese or English:
 
 - Edit page text: select text on a Facebook, Zalo or TikTok Ads page you authorize, replace it, and keep the replacement after reload.
 - Facebook Ads: inspect and locally adjust the display of visible Meta Ads Manager campaign fields. Changes are visible in your browser only and do not modify Meta data, budgets or campaigns.
+- TikTok Ads: the same for the table open in TikTok Ads Manager. TikTok data, budgets and campaigns are not modified.
 - Messenger Sales: scan your Messenger conversation list and save each contact's name, conversation link and approximate last-message date to your own CRM backend. You can choose to have Messenger open and the newest contacts scanned when Chrome starts (off by default). Then write a message, with an optional image, and send it to the contacts you choose, one at a time with a pause between them. You confirm the recipients and the content before anything is sent, or save a daily schedule that sends between the times you set, and can stop at any time. Your existing conversations are never read.
 - Zalo Sales: get the phone numbers of past customers from your own CRM backend, find each one on Zalo Web, save the Zalo name and avatar link, and send the message you composed, one at a time with a pause and a daily limit you set. You confirm the recipients and the content first, or save a daily schedule, and can stop at any time.
 
