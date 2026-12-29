@@ -330,8 +330,23 @@ try {
   await pause(500);
   // Customer 4 may already have it: an earlier send was never recorded.
   await elsewhere(`chrome.storage.local.get('banana.schedule.zalo').then((v) => chrome.storage.local.set({ 'banana.unrecorded.zalo': { 4: v['banana.schedule.zalo'].options.key } })).then(() => chrome.storage.local.remove('banana.scheduleDone.zalo'))`);
+  const pages = () => elsewhere(`chrome.tabs.query({}).then((tabs) => tabs.filter((tab) => (tab.url || tab.pendingUrl || '').includes('zalo-crm/dashboard')).length)`);
+  const worker = (await call('Target.getTargets')).targetInfos.find((item) => item.type === 'service_worker' && item.url.includes(extension));
+  const { sessionId: background } = await call('Target.attachToTarget', { targetId: worker.targetId, flatten: true });
+  // Two checks at the same moment, as when Chrome starts with an overdue alarm.
+  const ring = async () => { await call('Runtime.evaluate', { expression: `(chrome.runtime.onStartup.dispatch(), chrome.alarms.onAlarm.dispatch({ name: 'banana.schedule' }))` }, background); await pause(1200); };
+  const pageState = (value) => elsewhere(`chrome.storage.session.set({ 'banana.schedulePage.zalo': ${value} })`);
   await call('Target.closeTarget', { targetId });
-  await elsewhere(`chrome.alarms.create('banana.schedule', { when: Date.now() })`);
+  await ring();
+  const closedToday = await pages();
+  await pageState('{}');
+  await ring();
+  const firstCheck = await pages();
+  check('a page closed by the user is not opened again that day, and a new one waits for a second check', closedToday === 0 && firstCheck === 0, { closedToday, firstCheck });
+  await pageState('{ missingSince: 1 }');
+  await ring();
+  await ring();
+  check('the alarm opens one page, not two, and none next to an open one', await pages() === 1, await pages());
   let doneAgain;
   for (let i = 0; i < 300 && !doneAgain; i++) { await pause(200); doneAgain = await elsewhere(`chrome.storage.local.get('banana.scheduleDone.zalo').then((v) => v['banana.scheduleDone.zalo'])`); }
   check('the alarm opens a closed page and sends only to customers who did not get the message, leaving out an unrecorded send', !!doneAgain && sends.map((s) => s.uid).join() === '55', { doneAgain, sends });

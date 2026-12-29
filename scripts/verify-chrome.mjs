@@ -683,10 +683,14 @@ try {
   // exercises "stop while contact 1 is in flight" instead of racing stop() against fetchBatch's own async work.
   await pollUntil(() => evaluate(popup, 'globalThis.__messengerOpens').then((opens) => opens.length), (length) => length > opensBefore4);
   // Stop answers at once, a stopped run does not claim success, and leaving the page mid-run asks for confirmation.
+  // Not on a page nobody has touched, such as one a schedule opened: Chrome refuses and logs an error.
+  const leaving = `const leave = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(leave);`;
+  const untouched = await evaluate(dashboard, `(() => { ${leaving} return { active: navigator.userActivation.hasBeenActive, warns: leave.defaultPrevented }; })()`);
+  if (untouched.active || untouched.warns) throw Error('An untouched page asks before leaving: ' + JSON.stringify(untouched));
+  await call('Runtime.evaluate', { expression: '1', userGesture: true }, dashboard);
   const stopping4 = await evaluate(dashboard, `(() => {
     BananaBulkSend.stop();
-    const leave = new Event('beforeunload', { cancelable: true });
-    window.dispatchEvent(leave);
+    ${leaving}
     return { text: document.querySelector('#bulk-status').textContent, warnsOnLeave: leave.defaultPrevented };
   })()`);
   await pollUntil(() => evaluate(dashboard, 'globalThis.__run4'), (value) => value === true);

@@ -598,8 +598,9 @@ document.querySelector("#bulk-tab").addEventListener("click", () => {
   if (!running) loadBulkContacts(1);
 });
 // Leaving mid-run can strand a contact between "sent" and "marked sent".
+// Chrome only shows the question on a page the user has clicked or typed in, and logs an error for asking on any other.
 window.addEventListener("beforeunload", (event) => {
-  if (!running) return;
+  if (!running || !navigator.userActivation.hasBeenActive) return;
   event.preventDefault();
   event.returnValue = "";
 });

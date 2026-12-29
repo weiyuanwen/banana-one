@@ -453,7 +453,8 @@ $("message-image").addEventListener("change", renderPreview);
 for (const input of [$("message-text"), $("message-image")]) input.addEventListener("change", () => { if (!running) void loadCustomers(1); });
 $("remove-image").addEventListener("click", () => { $("message-image").value = ""; $("message-image").dispatchEvent(new Event("change")); });
 // Leaving mid-run can strand a customer between "sent" and "marked sent".
-window.addEventListener("beforeunload", (event) => { if (running) { event.preventDefault(); event.returnValue = ""; } });
+// Chrome only shows the question on a page the user has clicked or typed in, and logs an error for asking on any other.
+window.addEventListener("beforeunload", (event) => { if (running && navigator.userActivation.hasBeenActive) { event.preventDefault(); event.returnValue = ""; } });
 
 BananaI18n.bindSwitch();
 BananaI18n.onChange(() => { renderCustomers(); if (!running) status(""); });

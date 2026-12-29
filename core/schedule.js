@@ -27,12 +27,28 @@
   async function save(name, { start, end, options }) {
     await chrome.storage.local.set({ [keyOf(name)]: { start, end, day: dayOf(new Date()), options } });
     await chrome.storage.local.remove(doneKey(name));
+    await chrome.storage.session.remove(pageKey(name));
     await chrome.alarms.create(ALARM, { periodInMinutes: 1 });
   }
   const remove = (name) => chrome.storage.local.remove([keyOf(name), doneKey(name)]);
 
+  // The page is opened at most once for a day's sending, and never next to one that is or was open: closing it stops the
+  // sending. Kept until Chrome closes: { opened: day, missingSince: time }.
+  const pageKey = (name) => "banana.schedulePage." + name;
+  const markOpened = (name) => chrome.storage.session.set({ [pageKey(name)]: { opened: dayOf(new Date()) } });
+  async function mayOpen(name) {
+    const { opened, missingSince } = (await chrome.storage.session.get(pageKey(name)))[pageKey(name)] || {};
+    if (opened === dayOf(new Date())) return false;
+    // Missing at two checks: when Chrome has just started, the tabs of the last session are not back yet.
+    if (missingSince) return Date.now() - missingSince > 45000;
+    await chrome.storage.session.set({ [pageKey(name)]: { missingSince: Date.now() } });
+    return false;
+  }
+
   // ---- Service worker ----
-  async function tick() {
+  // One at a time: two checks at once would both find no page and open two.
+  const tick = () => navigator.locks.request("banana.scheduleTick", runTick);
+  async function runTick() {
     let active = false;
     for (const [name, page] of Object.entries(PAGES)) {
       const schedule = await get(name);
@@ -41,8 +57,14 @@
       if (!dueUntil(schedule, await read(doneKey(name)))) continue;
       const url = chrome.runtime.getURL(page);
       const [tab] = await chrome.tabs.query({ url });
-      if (!tab) await chrome.tabs.create({ url }).catch(() => chrome.windows.create({ url })); // Chrome can run without a window
-      else if (tab.discarded || tab.frozen) await chrome.tabs.update(tab.id, { active: true }); // wakes it up
+      if (!tab) {
+        if (!await mayOpen(name)) continue;
+        await markOpened(name);
+        await chrome.tabs.create({ url }).catch(() => chrome.windows.create({ url })); // Chrome can run without a window
+        continue;
+      }
+      await markOpened(name);
+      if (tab.discarded || tab.frozen) await chrome.tabs.update(tab.id, { active: true }); // wakes it up
       else await chrome.runtime.sendMessage({ type: "SCHEDULE_DUE", name }).catch(() => {});
     }
     if (!active) await chrome.alarms.clear(ALARM);
@@ -89,6 +111,7 @@
       const schedule = await get(name);
       const until = schedule && dueUntil(schedule, await read(doneKey(name)));
       if (!until) return render();
+      await markOpened(name);
       const day = dayOf(new Date()); // the run can end after midnight
       if (await run({ ...schedule.options, until })) {
         if (schedule.end) await chrome.storage.local.set({ [doneKey(name)]: day });
