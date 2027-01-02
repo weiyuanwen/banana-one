@@ -2,11 +2,11 @@
 
 Effective December 29, 2026
 
-Banana One is a set of sales and advertising tools for businesses on Facebook, Zalo and TikTok Ads. It lets you replace text displayed on Facebook, Zalo and TikTok Ads pages in your own browser, adjust the local display of visible campaign fields in Meta Ads Manager and TikTok Ads Manager, save the list of people who messaged your Facebook Page or profile to a CRM backend that you configure, and send a message you write to contacts you choose from that list.
+Banana One is a set of sales and advertising tools for businesses on Facebook, Zalo and TikTok Ads. It lets you replace text displayed on websites you allow in your own browser, adjust the local display of visible campaign fields in Meta Ads Manager and TikTok Ads Manager, save the list of people who messaged your Facebook Page or profile to a CRM backend that you configure, and send a message you write to contacts you choose from that list.
 
 ## Data handled
 
-The extension only runs on Facebook, Zalo and TikTok Ads (ads.tiktok.com) pages you authorize. On those pages it can read the page content needed for each feature:
+The extension only runs on websites you authorize, one by one. Text editing works on any website; every other feature only runs on Facebook, Zalo and TikTok Ads (ads.tiktok.com). On those pages it can read the page content needed for each feature:
 
 - **Text editing:** the text you select and the information needed to find it again.
 - **Facebook Ads:** the visible campaign name, results, cost per result, budget, amount spent, impressions and reach, plus campaign and ad account identifiers when available.

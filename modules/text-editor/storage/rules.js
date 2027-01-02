@@ -3,6 +3,8 @@
 
   function pageKeyFromUrl(url) {
     const parsed = new URL(url);
+    // Tracking that changes with every visit would hide the edits of the page.
+    for (const name of [...parsed.searchParams.keys()]) if (/^(__cft__|__tn__|fbclid)/.test(name)) parsed.searchParams.delete(name);
     parsed.searchParams.sort();
     return parsed.origin + parsed.pathname + parsed.search;
   }
@@ -40,24 +42,30 @@
     });
   }
 
-  function resolveTarget(rule) {
+  // search: false looks only at the saved place, not through the whole page.
+  function resolveTarget(rule, search = true) {
+    const { bare } = TampleOverlay;
+    const original = bare(rule.originalText || "");
+    // Also an element whose own text it is, next to a badge or an icon.
+    const shows = (element, text) => bare(element.textContent) === text || (element.children.length > 0
+      && [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue.trim())
+      && bare(TampleOverlay.textOf(TampleOverlay.textElement(element) || element)) === text);
     try {
       const matches = document.querySelectorAll(rule.selector);
       if (matches.length === 1) {
-        const currentText = matches[0].textContent.trim();
-        if (!rule.originalText || currentText === rule.originalText || currentText === rule.text) {
+        if (!original || shows(matches[0], original) || shows(matches[0], bare(rule.text))) {
           return matches[0];
         }
       }
     } catch {}
 
-    if (!rule.originalText || !rule.tagName) return null;
+    if (!search || !original || !rule.tagName) return null;
     const matches = [...document.querySelectorAll(rule.tagName)].filter(
-      (element) => element.textContent.trim() === rule.originalText
+      (element) => shows(element, original)
     );
     const leafMatches = matches.filter((element) =>
       ![...element.querySelectorAll(rule.tagName)].some(
-        (child) => child.textContent.trim() === rule.originalText
+        (child) => shows(child, original)
       )
     );
     if (leafMatches.length === 1) return leafMatches[0];

@@ -1,152 +1,201 @@
 (() => {
-  const entries = new Map();
-  let host;
-  let layer;
-  let sequence = 0;
+  // Shows a replacement by changing the page's own text nodes, so it scrolls, wraps and hides like the text it replaces.
+  // Only nodeValue changes: replacing nodes would break the rendering of pages built with React and the like.
+  const entries = new Map(); // rule id -> { element, target, active, source, text, values, fights }
+  const nodes = new WeakMap(); // text node -> { original, value, name, fights }: what the page wrote there and what we wrote over it
+  const ownText = new WeakSet(); // elements edited without what is in them, such as a name with a badge behind it
+  const MAX_FIGHTS = 50;
+  const NOT_TEXT = 'script, style, textarea, input, select, button, iframe, [contenteditable]';
 
+  const NOT_NAME = '[data-tamplebanana-root], svg, script, style, textarea, [contenteditable]';
+
+  const originalOf = (node) => nodes.get(node)?.value === node.nodeValue ? nodes.get(node).original : node.nodeValue;
+  const bare = (text) => text.replace(/\s+/g, '');
+
+  // The text nodes and line breaks of an element, in order.
+  function pieces(element) {
+    if (ownText.has(element)) return [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE || node.tagName === 'BR');
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+      (node) => /^(svg|script|style)$/i.test(node.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT); // an icon's title is not on the page
+    const list = [];
+    while (walker.nextNode()) if (walker.currentNode.nodeType === Node.TEXT_NODE || walker.currentNode.tagName === 'BR') list.push(walker.currentNode);
+    return list;
+  }
+  const isText = (piece) => piece.nodeType === Node.TEXT_NODE;
+
+  // What the operator reads: in an element with parts (links, bold), spaces as the browser shows them and <br> as a new line.
+  function read(element, valueOf) {
+    if (!element.children.length) return [...element.childNodes].filter(isText).map(valueOf).join('').trim();
+    return pieces(element).map((piece) => isText(piece) ? valueOf(piece).replace(/\s+/g, ' ') : '\n').join('').replace(/ *\n */g, '\n').replace(/ +/g, ' ').trim();
+  }
+  const textOf = (element) => read(element, (node) => node.nodeValue);
+  const originalText = (element) => read(element, originalOf);
+
+  // The element whose text is edited: one piece of text, or a line or paragraph with only inline parts in it.
   function textElement(element) {
     if (!(element instanceof Element) || element.closest('[data-tamplebanana-root], script, style, textarea, input, [contenteditable]')) return null;
     if (!element.children.length) return element;
     const text = element.textContent.trim();
     const leaves = [...element.querySelectorAll('*')].filter((child) =>
       !child.children.length && child.textContent.trim() === text && !child.closest('script, style, textarea, [contenteditable]'));
-    return leaves.length === 1 ? leaves[0] : null;
+    if (leaves.length === 1) return leaves[0];
+    const inline = !element.querySelector(NOT_TEXT) && [...element.querySelectorAll('*')].every((child) => /^(inline|contents)/.test(getComputedStyle(child).display));
+    if (!inline && ![...element.childNodes].some((node) => isText(node) && node.nodeValue.trim())) return null;
+    if (inline) ownText.delete(element);
+    else ownText.add(element);
+    return element;
   }
 
-  function ensureLayer() {
-    if (host?.isConnected) return;
-    host = document.createElement('div');
-    host.dataset.tamplebananaRoot = 'text-overlays';
-    host.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;width:0!important;height:0!important;overflow:visible!important;z-index:2147483647!important;pointer-events:none!important;';
-    const shadow = host.attachShadow({ mode: 'closed' });
-    layer = document.createElement('div');
-    layer.style.cssText = 'all:initial;position:fixed;inset:0;width:0;height:0;overflow:visible;pointer-events:none;';
-    shadow.append(layer);
-    document.documentElement.append(host);
+  // The text the page itself put in root, or null when nothing in it is edited.
+  function sourceText(root) {
+    const all = pieces(root).filter(isText);
+    return all.some((node) => originalOf(node) !== node.nodeValue) ? all.map(originalOf).join('') : null;
   }
 
-  function layout(entry) {
-    if (!entry.element.isConnected || !entry.overlay.isConnected) return;
-    const elementRect = entry.element.getBoundingClientRect();
-    const range = document.createRange();
-    range.selectNodeContents(entry.element);
-    const textRect = [...range.getClientRects()].find((rect) => rect.width > 0 && rect.height > 0) || elementRect;
-    if (elementRect.width <= 0 || elementRect.height <= 0 || textRect.width <= 0 || textRect.height <= 0) {
-      entry.overlay.hidden = true;
-      return;
+  // For the scripts that read names and figures from the page: never what the user made them say.
+  const pageText = (element) => sourceText(element) ?? element.textContent;
+
+  // Splits the new text over the page's text nodes: words that stay keep their place, so links and bold stay on them, and
+  // new words go where the words they replace were. Punctuation counts as a word of its own.
+  function distribute(list, text) {
+    const values = list.map(() => '');
+    const old = list.flatMap((piece, at) => isText(piece) ? [...originalOf(piece).matchAll(/[\p{L}\p{M}\p{N}]+|\S/gu)].map(([word]) => ({ word, at })) : [{ word: '\n', at }]);
+    const now = [...text.matchAll(/([^\S\n]*)(\n|[\p{L}\p{M}\p{N}]+|\S)/gu)].map(([, space, word]) => ({ space, word }));
+    const firstText = list.findIndex(isText);
+    let start = 0;
+    while (start < old.length && start < now.length && old[start].word === now[start].word) start++;
+    let tail = 0;
+    while (tail < old.length - start && tail < now.length - start && old.at(-1 - tail).word === now.at(-1 - tail).word) tail++;
+    const pairs = []; // [old index, new index] of the words that stay
+    for (let i = 0; i < start; i++) pairs.push([i, i]);
+    const a = old.slice(start, old.length - tail);
+    const b = now.slice(start, now.length - tail);
+    if (a.length * b.length <= 1e6) { // ponytail: a longer rewrite all goes to one place; a linear-space diff if that matters
+      const length = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+      for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
+        length[i][j] = a[i].word === b[j].word ? length[i + 1][j + 1] + 1 : Math.max(length[i + 1][j], length[i][j + 1]);
+      }
+      for (let i = 0, j = 0; i < a.length && j < b.length;) {
+        if (a[i].word === b[j].word) pairs.push([start + i++, start + j++]);
+        else if (length[i + 1][j] >= length[i][j + 1]) i++;
+        else j++;
+      }
     }
-    entry.overlay.hidden = false;
-    // Anchor to the rendered text fragment rather than its often taller or
-    // center-aligned wrapper (common in Meta's campaign table headers).
-    entry.overlay.style.setProperty('left', `${textRect.left}px`, 'important');
-    entry.overlay.style.setProperty('top', `${textRect.top}px`, 'important');
-    entry.overlay.style.setProperty('width', `${textRect.width}px`, 'important');
-    entry.overlay.style.setProperty('min-height', `${textRect.height}px`, 'important');
+    for (let i = tail; i > 0; i--) pairs.push([old.length - i, now.length - i]);
+    pairs.push([old.length, now.length]);
+
+    let current = firstText; // where the last word went
+    const depth = list.map((piece) => { let steps = 0; for (let up = piece; (up = up.parentElement);) steps++; return steps; });
+    const put = ({ space, word }, at) => {
+      values[depth[at] < depth[current] ? at : current] += space; // the spaces around a link stay outside it
+      values[at] += word;
+      current = at;
+    };
+    let [i, j] = [0, 0];
+    for (const [oldEnd, newEnd] of pairs) {
+      const replaced = old.slice(i, oldEnd).find(({ at }) => isText(list[at]))?.at;
+      for (; j < newEnd; j++) put(now[j], replaced ?? current);
+      if (oldEnd < old.length) {
+        const { at } = old[oldEnd];
+        if (isText(list[at])) put(now[newEnd], at);
+        else current = Math.max(current, list.findIndex((piece, index) => index > at && isText(piece))); // the <br> itself is that new line
+      }
+      [i, j] = [oldEnd + 1, newEnd + 1];
+    }
+    // The spaces around the whole text are the page's.
+    const all = list.filter(isText).map(originalOf).join('');
+    values[firstText] = all.match(/^\s*/)[0] + values[firstText];
+    if (all.trim()) values[current] += all.match(/\s*$/)[0];
+    return values;
   }
 
-  function refresh() {
-    for (const entry of entries.values()) layout(entry);
+  // Puts the page's own text back.
+  function restore(element) {
+    for (const node of pieces(element).filter(isText)) {
+      const original = originalOf(node);
+      if (node.nodeValue !== original) node.nodeValue = original;
+      nodes.delete(node);
+    }
   }
 
   function remove(id) {
     const entry = entries.get(id);
-    if (!entry) return;
-    if (entry.element.getAttribute('data-banana-render') === entry.marker) {
-      entry.element.removeAttribute('data-banana-render');
-      entry.element.removeAttribute('data-banana-value');
-    }
-    for (const [property, original] of Object.entries(entry.originalStyles || {})) {
-      if (entry.element.style.getPropertyValue(property) !== entry.appliedStyles?.[property] ||
-          entry.element.style.getPropertyPriority(property) !== 'important') continue;
-      if (original.value) entry.element.style.setProperty(property, original.value, original.priority);
-      else entry.element.style.removeProperty(property);
-    }
-    entry.overlay.remove();
+    if (entry?.active) restore(entry.element);
     entries.delete(id);
-    if (!entries.size) {
-      host?.remove();
-      host = undefined;
-      layer = undefined;
-    }
   }
 
-  function canApply(target) {
-    const element = textElement(target);
-    return !!element && element.getBoundingClientRect().width > 0;
+  const activeEntries = () => [...entries].filter(([, entry]) => entry.active);
+  // The element around this one that is edited as a whole, with its rule.
+  function owner(element) {
+    const [id, entry] = activeEntries().find(([, item]) => item.element.contains(element)) || [];
+    return entry && { id, element: entry.element };
   }
+  // The rules that edit a part of this element.
+  const insideIds = (element) => activeEntries().filter(([, entry]) => entry.element !== element && element.contains(entry.element)).map(([id]) => id);
 
   function apply(target, rule) {
-    const element = textElement(target);
-    if (!element || typeof rule.text !== 'string') return false;
-    if (rule.text === element.textContent.trim()) { remove(rule.id); return true; }
-
     let entry = entries.get(rule.id);
+    const element = entry?.active && entry.target === target && entry.element.isConnected ? entry.element : textElement(target);
+    if (!element || typeof rule.text !== 'string') return false;
+    const source = originalText(element);
+    if (rule.text.trim() === source) { remove(rule.id); return true; }
     if (entry && entry.element !== element) { remove(rule.id); entry = undefined; }
-    if (!entry) {
-      if (!canApply(element)) return false;
-      ensureLayer();
-      const marker = `banana-${++sequence}`;
-      const overlay = document.createElement('span');
-      overlay.dataset.bananaReplacement = marker;
-      overlay.setAttribute('aria-hidden', 'true');
-      overlay.style.cssText = 'all:initial!important;position:fixed!important;display:block!important;box-sizing:border-box!important;margin:0!important;padding:0!important;border:0!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;white-space:normal!important;';
-      const style = getComputedStyle(element);
-      const visualStyle = {};
-      for (const property of [
-        'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant', 'font-stretch',
-        'line-height', 'letter-spacing', 'word-spacing', 'color', '-webkit-text-fill-color',
-        '-webkit-text-stroke-color', 'text-shadow', 'text-decoration', 'text-decoration-color',
-        'text-decoration-style', 'text-transform', 'text-align', 'white-space', 'direction',
-        'writing-mode', 'word-break', 'overflow-wrap', 'opacity'
-      ]) {
-        const value = style.getPropertyValue(property);
-        if (value) visualStyle[property] = value;
-      }
-      // The measured text rect is already the visible text's start position;
-      // reapplying centered alignment would shift the replacement a second time.
-      visualStyle['text-align'] = style.direction === 'rtl' ? 'right' : 'left';
-      visualStyle.color = style.color;
-      visualStyle['-webkit-text-fill-color'] = style.color;
-      for (const [property, value] of Object.entries(visualStyle)) overlay.style.setProperty(property, value, 'important');
-      overlay.style.setProperty('white-space', 'nowrap', 'important');
-      overlay.style.setProperty('overflow-wrap', 'normal', 'important');
-      overlay.style.setProperty('word-break', 'normal', 'important');
-      const originalStyles = {};
-      for (const property of ['color', '-webkit-text-fill-color', '-webkit-text-stroke-color', 'text-shadow', 'text-decoration-color']) {
-        originalStyles[property] = { value: element.style.getPropertyValue(property), priority: element.style.getPropertyPriority(property) };
-      }
-      entry = { element, target, marker, overlay, visualStyle, originalStyles, appliedStyles: {} };
-      entries.set(rule.id, entry);
-      layer.append(overlay);
+    if (!entry) entries.set(rule.id, entry = { element, target, active: false, fights: 0 });
+    // The page shows something else there now, such as the next heading in a bar that follows the scrolling: leave that alone.
+    if (rule.originalText && bare(source) !== bare(rule.originalText)) {
+      if (entry.active) restore(element);
+      entry.active = false;
+      return false;
     }
+    // Two rules for one text would overwrite each other forever: the first one stays.
+    if (activeEntries().some(([id, item]) => id !== rule.id && (item.element.contains(element) || element.contains(item.element)))) return false;
+    // A page, or another Banana tool, that keeps putting the same text back wins in the end; otherwise the tab would hang.
+    if (entry.fights > MAX_FIGHTS) return false;
 
-    if (element.getAttribute('data-banana-render') !== entry.marker) element.setAttribute('data-banana-render', entry.marker);
-    if (element.getAttribute('data-banana-value') !== rule.text) element.setAttribute('data-banana-value', rule.text);
-    if (entry.overlay.textContent !== rule.text) entry.overlay.textContent = rule.text;
-    for (const [property, value] of Object.entries({
-      color: 'transparent', '-webkit-text-fill-color': 'transparent',
-      '-webkit-text-stroke-color': 'transparent', 'text-shadow': 'none',
-      'text-decoration-color': 'transparent'
-    })) {
-      const previousApplied = entry.appliedStyles[property];
-      if (previousApplied !== undefined && element.style.getPropertyValue(property) !== previousApplied) {
-        entry.originalStyles[property] = {
-          value: element.style.getPropertyValue(property),
-          priority: element.style.getPropertyPriority(property)
-        };
-      }
-      element.style.setProperty(property, value, 'important');
-      entry.appliedStyles[property] = element.style.getPropertyValue(property);
-    }
-    for (const [property, value] of Object.entries(entry.visualStyle)) entry.overlay.style.setProperty(property, value, 'important');
-    // Apply these after copied styles on every render; the source element's
-    // white-space value can otherwise overwrite nowrap and wrap the new text.
-    entry.overlay.style.setProperty('white-space', 'nowrap', 'important');
-    entry.overlay.style.setProperty('overflow-wrap', 'normal', 'important');
-    entry.overlay.style.setProperty('word-break', 'normal', 'important');
-    // Keep our glyph aligned when the page moves or a framework rerenders it.
-    layout(entry);
+    const list = pieces(element);
+    if (!list.some(isText)) return false;
+    const same = entry.active && entry.source === source && entry.text === rule.text && entry.values.length === list.length;
+    const values = same ? entry.values : distribute(list, rule.text);
+    if (list.every((piece, index) => !isText(piece) || piece.nodeValue === values[index])) { Object.assign(entry, { active: true, source, text: rule.text, values }); return true; }
+    Object.assign(entry, { active: true, source, text: rule.text, values, fights: same ? entry.fights + 1 : 0 });
+    list.forEach((piece, index) => {
+      if (!isText(piece) || piece.nodeValue === values[index]) return;
+      nodes.set(piece, { original: originalOf(piece), value: values[index] });
+      piece.nodeValue = values[index];
+    });
     return true;
+  }
+
+  // Names: each rule covers every text node that holds exactly its original text. roots: what to look through.
+  function spread(rules, roots) {
+    const wanted = new Map(rules.map((rule) => [bare(rule.originalText), rule.text]));
+    let shown = 0;
+    for (const root of roots) {
+      if (!isText(root) && root.nodeType !== Node.ELEMENT_NODE) continue;
+      if ((isText(root) ? root.parentElement : root)?.closest(NOT_NAME) !== null) continue;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+        (node) => isText(node) ? NodeFilter.FILTER_ACCEPT : node.matches(NOT_NAME) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP);
+      for (let node = isText(root) ? root : walker.nextNode(); node; node = walker.nextNode()) {
+        const original = originalOf(node);
+        const state = nodes.get(node);
+        const text = original.trim() && wanted.get(bare(original));
+        if (typeof text !== 'string' || !original.trim()) {
+          if (!state?.name) continue;
+          nodes.delete(node);
+          if (node.nodeValue !== original) node.nodeValue = original;
+          continue;
+        }
+        if (activeEntries().some(([, entry]) => entry.element.contains(node))) continue; // has an edit of its own
+        shown++;
+        const value = original.match(/^\s*/)[0] + text + original.match(/\s*$/)[0];
+        if (node.nodeValue === value) continue;
+        const fights = state?.value === value ? state.fights + 1 : 0;
+        if (fights > MAX_FIGHTS) continue;
+        nodes.set(node, { original, value, name: true, fights });
+        node.nodeValue = value;
+      }
+    }
+    return shown;
   }
 
   function retain(ids) {
@@ -167,12 +216,5 @@
     return null;
   }
 
-  function valueFor(element) {
-    const leaf = textElement(element);
-    return leaf?.getAttribute('data-banana-value') ?? leaf?.textContent ?? element.textContent;
-  }
-
-  window.addEventListener('scroll', refresh, true);
-  window.addEventListener('resize', refresh);
-  globalThis.TampleOverlay = { apply, canApply, remove, retain, resolve, textElement, valueFor, refresh };
+  globalThis.TampleOverlay = { apply, spread, remove, retain, resolve, textElement, textOf, originalText, sourceText, pageText, owner, insideIds, bare };
 })();

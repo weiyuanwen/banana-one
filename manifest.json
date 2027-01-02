@@ -11,9 +11,8 @@
     "storage"
   ],
   "optional_host_permissions": [
-    "https://*.facebook.com/*",
-    "https://*.zalo.me/*",
-    "https://ads.tiktok.com/*"
+    "https://*/*",
+    "http://*/*"
   ],
   "icons": {
     "16": "icons/banana-16.png",

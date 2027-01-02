@@ -15,7 +15,7 @@
 
   // The scanner sends each batch of conversations here while it scrolls.
   BananaRouter.on("MESSENGER_SYNC_BATCH", async (message, sender) => {
-    if (!await BananaSites.contains(BananaSites.siteForUrl(sender.tab?.url))) return { ok: false, error: "site-permission-required" };
+    if (!isMessengerUrl(sender.tab?.url) || !await BananaSites.contains(BananaSites.siteForUrl(sender.tab.url))) return { ok: false, error: "site-permission-required" };
     try {
       const result = await BananaCrmApi.syncBatch(await BananaMessengerSettings.get(), message.accountName, message.contacts);
       return { ok: true, created: result.created, updated: result.updated };

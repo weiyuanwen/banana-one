@@ -24,6 +24,13 @@ const adsServer = createHttpsServer({ key: readFileSync(join(certDir, 'key.pem')
   if (netDown) return req.socket.destroy();
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (req.url.startsWith('/text')) return res.end(textPage);
+  // Like a Facebook profile: a root id that changes with every load, a name with a badge, and the same name on every post.
+  if (req.url.startsWith('/nguyen.an')) { res.write(`<!doctype html><meta charset="utf-8"><div id="mount_0_0_${Math.random().toString(36).slice(2, 4)}">
+    <h1>Nguyễn An&nbsp;<span><div><svg width="9" height="9"><title>Tài khoản đã xác minh</title></svg></div></span></h1><div id="feed"></div><div id="box" contenteditable="true">Nguyễn An</div></div>
+    <script>const post = (n) => { const el = document.createElement('div'); el.className = 'post'; el.innerHTML = '<h3><a role="link" href="/nguyen.an?__cft__[0]=' + n + '"><b><span>Nguyễn An</span></b></a></h3><a class="time" href="/nguyen.an/posts/' + n + '"><span>Hôm qua</span></a>'; feed.append(el); };
+    post(1); post(2);</script>`);
+    setTimeout(() => res.end('<p>Hết</p>'), req.url.includes('slow') ? 1500 : 0); // the names are there long before the page is complete
+    return; }
   if (req.url === '/composer-cleared') { composerClears++; return res.end(''); }
   if (req.url.startsWith('/send-clicked')) {
     sendClickedAt = Date.now();
@@ -210,6 +217,15 @@ const crmServer = createServer((req, res) => {
 await new Promise((done) => crmServer.listen(0, '127.0.0.1', done));
 const crmApi = `http://127.0.0.1:${crmServer.address().port}/api`;
 const origin = adsOrigin;
+// Any other website, over plain http: only Edit page text runs there.
+const otherPage = textPage + `<style>#long { width: 300px; margin: 16px 0; } #tall { height: 3000px; }</style>
+  <p id="long">Đoạn văn gốc dài nhiều dòng, xuống dòng trong một cột hẹp.</p><p id="parts"></p>
+  <p id="mixed">Xem <a href="#x">bảng giá mới</a> và
+    <strong>quà tặng</strong>: trong tháng.<br>Liên hệ <em>cửa hàng</em> nhé.</p><div id="pinned"><span>Mục 1</span></div><div id="blocks"><p>Một</p><p>Hai</p></div><div id="tall"></div>
+  <script>document.querySelector('#parts').append('Còn ', '5', ' sản phẩm');</script>`;
+const otherSite = createServer((req, res) => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(otherPage); });
+await new Promise((done) => otherSite.listen(0, '127.0.0.1', done));
+const otherOrigin = `http://shop.example:${otherSite.address().port}`;
 // Headless Chrome cannot accept the native permission prompt. Use an isolated
 // copy with only the fixture origin pregranted, while loading the real manifest
 // separately to check that it is accepted without any host access.
@@ -224,10 +240,10 @@ writeFileSync(scannerFile, scannerSource.replace(/const FULL_IDLE_ROUNDS = \d+;/
 const messengerBackground = join(build, 'modules/messenger-crm/background.js');
 writeFileSync(messengerBackground, readFileSync(messengerBackground, 'utf8').replaceAll('https://www.facebook.com/messages/', adsOrigin + '/messages/'));
 const manifest = JSON.parse(readFileSync(join(build, 'manifest.json'), 'utf8'));
-manifest.host_permissions = [adsOrigin + '/*'];
+manifest.host_permissions = [adsOrigin + '/*', otherOrigin + '/*'];
 writeFileSync(join(build, 'manifest.json'), JSON.stringify(manifest));
 const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--disable-background-networking',
-  '--no-proxy-server', '--host-resolver-rules=MAP facebook.com 127.0.0.1', '--ignore-certificate-errors',
+  '--no-proxy-server', '--host-resolver-rules=MAP facebook.com 127.0.0.1, MAP shop.example 127.0.0.1', '--ignore-certificate-errors',
   '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 let socket;
 try {
@@ -354,14 +370,15 @@ try {
     throw Error('Language switch failed: ' + JSON.stringify(english));
   }
   console.log('Language: starts in English; popup switches to VI and back, and remembers it');
-  const scope = await evaluate(popup, `['https://www.facebook.com/messages/t/', 'https://chat.zalo.me/', 'https://zalo.me/', 'https://ads.tiktok.com/i18n/manage/campaign', 'https://www.tiktok.com/', 'https://example.com/', 'https://evilfacebook.com/', 'http://www.facebook.com/']
-    .map((url) => !!BananaSites.siteForUrl(url))`);
-  if (JSON.stringify(scope) !== '[true,true,true,true,false,false,false,false]') throw Error('Site scope is wrong: ' + JSON.stringify(scope));
-  console.log('Site scope: Facebook, Zalo and TikTok Ads only');
+  const scope = await evaluate(popup, `['https://www.facebook.com/messages/t/', 'https://chat.zalo.me/', 'https://zalo.me/', 'https://ads.tiktok.com/i18n/manage/campaign', 'https://www.tiktok.com/', 'https://example.com/', 'https://evilfacebook.com/', 'http://www.facebook.com/',
+    'https://chromewebstore.google.com/detail/x', 'https://chrome.google.com/webstore/x', 'chrome://extensions/', 'file:///tmp/a.html']
+    .map((url) => { const site = BananaSites.siteForUrl(url); return site ? (site.platform ? 2 : 1) : 0; }).join('')`);
+  if (scope !== '222211110000') throw Error('Site scope is wrong: ' + JSON.stringify(scope));
+  console.log('Site scope: any website can be allowed; only Facebook, Zalo and TikTok Ads get the sales and ads scripts');
   const legacy = await evaluate(popup, `chrome.storage.local.set({[BananaSites.KEY]: ['https://example.com']})
     .then(() => BananaSites.reconcile()).then(() => BananaSites.list())`);
-  if (legacy.length) throw Error('Legacy non-Facebook site kept: ' + JSON.stringify(legacy));
-  console.log('Legacy authorised sites outside Facebook/Zalo are removed');
+  if (legacy.length) throw Error('Site without permission kept: ' + JSON.stringify(legacy));
+  console.log('Saved sites that Chrome no longer allows are removed');
   console.log('Initially registered scripts:', (await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).length);
   console.log('Fixture permission pregranted:', await evaluate(popup, `chrome.permissions.contains({origins:[${JSON.stringify(origin + '/*')}]})`));
   const tabs = await evaluate(popup, 'chrome.tabs.query({})');
@@ -388,13 +405,60 @@ try {
   await evaluate(popup, `chrome.storage.local.set({'tamplebanana.rules.v1':[{id:'verify',pageKey:${JSON.stringify(legacyPageKey)},selector:'#sample',originalText:'Hành động',text:'Hành động abc',tagName:'span'}]})`);
   await call('Page.reload', {}, fixture);
   await new Promise((done) => setTimeout(done, 800));
-  const value = await evaluate(fixture, `({ original: document.querySelector('#sample').textContent, display: document.querySelector('#sample').getAttribute('data-banana-value') })`);
-  if (value.original !== 'Hành động' || value.display !== 'Hành động abc') throw Error('Reload did not restore the display overlay');
+  const value = await evaluate(fixture, `({ text: document.querySelector("#sample").textContent, layers: document.querySelectorAll('[data-tamplebanana-root]').length })`);
+  if (value.text !== 'Hành động abc' || value.layers) throw Error('Reload did not restore the edited text: ' + JSON.stringify(value));
   if (process.env.BANANA_SCREENSHOT_PATH) {
     const image = await call('Page.captureScreenshot', { format: 'png' }, fixture);
     writeFileSync(process.env.BANANA_SCREENSHOT_PATH, Buffer.from(image.data, 'base64'));
   }
-  console.log('Reload restored “Hành động abc” without changing source text');
+  console.log('Reload restored “Hành động abc”');
+  // A name on Facebook: one edit covers every place that shows it, also after a reload and in posts that load later.
+  const profilePage = await page(origin + '/nguyen.an?__cft__[0]=abc');
+  await new Promise((done) => setTimeout(done, 700));
+  const profileTab = (await evaluate(popup, 'chrome.tabs.query({})')).find((item) => item.url?.startsWith(origin + '/nguyen.an'));
+  const rename = async (selector, text) => {
+    await evaluate(popup, `chrome.runtime.sendMessage({type:'START_EDIT',tabId:${profileTab.id}})`);
+    return evaluate(profilePage, `(async () => { const target = document.querySelector('${selector}');
+      target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, composed: true })); target.click(); await new Promise((done) => setTimeout(done, 100));
+      const shadow = document.querySelector('[data-tamplebanana-root]').shadowRoot; const was = shadow.querySelector('#value').value; shadow.querySelector('#value').value = '${text}'; shadow.querySelector('#apply').click();
+      await new Promise((done) => setTimeout(done, 300)); return was; })()`);
+  };
+  const names = () => evaluate(profilePage, `[...document.querySelectorAll('h1, h3, .time, #box')].map((el) => el.firstChild.nodeType === 3 ? el.firstChild.nodeValue.trim() : el.textContent.trim()).join()`);
+  const was = [await rename('.post h3 span', 'Trần Bình'), await rename('h1', 'Lê Chi'), await rename('.time span', 'Hôm nay')];
+  const renamedNow = await names();
+  await call('Page.navigate', { url: origin + '/nguyen.an' }, profilePage);
+  await new Promise((done) => setTimeout(done, 900));
+  await evaluate(profilePage, `(post(3), new Promise((done) => setTimeout(done, 300)))`);
+  const renamedLater = await names();
+  // Every painted frame counts: the page's own name must not show first and change later.
+  await call('Page.enable', {}, profilePage);
+  const sampler = await call('Page.addScriptToEvaluateOnNewDocument', { source: `window.frames = { old: 0, edited: 0 };
+    (function look() { const h1 = document.querySelector('h1'); if (h1 && getComputedStyle(document.documentElement).opacity !== '0') frames[h1.textContent.includes('Nguyễn An') ? 'old' : 'edited']++; requestAnimationFrame(look); })();` }, profilePage);
+  await call('Page.navigate', { url: origin + '/nguyen.an?slow=1&__tn__=x' }, profilePage);
+  await new Promise((done) => setTimeout(done, 2300));
+  const slowRule = await evaluate(profilePage, 'frames'); // another address, so without edits
+  await evaluate(popup, `chrome.storage.local.get('tamplebanana.rules.v1').then((v) => chrome.storage.local.set({ 'tamplebanana.rules.v1': [...v['tamplebanana.rules.v1'],
+    { id: 'slow', pageKey: '${origin}/nguyen.an?slow=1', originalText: 'Nguyễn An', text: 'Lê Chi', everywhere: true }] }))`);
+  await call('Page.reload', {}, profilePage);
+  await new Promise((done) => setTimeout(done, 2300));
+  const slowFrames = await evaluate(profilePage, 'frames');
+  await call('Page.removeScriptToEvaluateOnNewDocument', sampler, profilePage);
+  if (!slowRule.old || slowRule.old < 60 || slowFrames.old || slowFrames.edited < 60) throw Error('The original name shows before the edit: ' + JSON.stringify({ slowRule, slowFrames }));
+  console.log('Facebook name: not one painted frame shows the original while a slow page loads', JSON.stringify(slowFrames));
+  await evaluate(popup, `chrome.storage.local.get('tamplebanana.rules.v1').then((v) => chrome.storage.local.set({ 'tamplebanana.rules.v1': v['tamplebanana.rules.v1'].filter((rule) => rule.id !== 'slow') }))`);
+  await call('Page.navigate', { url: origin + '/nguyen.an' }, profilePage);
+  await new Promise((done) => setTimeout(done, 900));
+  await evaluate(profilePage, `(post(3), new Promise((done) => setTimeout(done, 300)))`);
+  const nameRules = await evaluate(popup, `chrome.storage.local.get('tamplebanana.rules.v1').then((v) => v['tamplebanana.rules.v1'].filter((rule) => rule.pageKey.includes('/nguyen.an')).map((rule) => rule.originalText + '>' + rule.text).join())`);
+  await evaluate(popup, `chrome.storage.local.get('tamplebanana.rules.v1').then((v) => chrome.storage.local.set({ 'tamplebanana.rules.v1': v['tamplebanana.rules.v1'].filter((rule) => !rule.pageKey.includes('/nguyen.an')) }))`);
+  await new Promise((done) => setTimeout(done, 300));
+  const namesBack = await names();
+  if (was.join() !== 'Nguyễn An,Trần Bình,Hôm qua' || renamedNow !== 'Lê Chi,Lê Chi,Hôm nay,Lê Chi,Hôm qua,Nguyễn An' || !renamedLater.startsWith('Lê Chi,Lê Chi,') || renamedLater.split(',').filter((name) => name === 'Lê Chi').length !== 4
+    || !renamedLater.endsWith(',Nguyễn An') || nameRules !== 'Nguyễn An>Lê Chi,Hôm qua>Hôm nay' || namesBack !== 'Nguyễn An,Nguyễn An,Hôm qua,Nguyễn An,Hôm qua,Nguyễn An,Hôm qua,Nguyễn An') {
+    throw Error('Editing a name on Facebook failed: ' + JSON.stringify({ was, renamedNow, renamedLater, nameRules, namesBack }, null, 1));
+  }
+  console.log('Facebook name: one edit covers the title and every post, later posts and reloads included, and leaves other texts and the message box alone');
+  await evaluate(popup, `chrome.tabs.remove(${profileTab.id})`);
   await evaluate(popup, 'BananaSites.revoke(BananaSites.siteForUrl(' + JSON.stringify(origin) + '), false)');
   await call('Page.reload', {}, fixture);
   await new Promise((done) => setTimeout(done, 600));
@@ -402,6 +466,80 @@ try {
   if (original !== 'Hành động') throw Error('Revoked site still modified');
   console.log('Revocation restored original on reload:', original);
   if ((await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).length) throw Error('Revoked script remains registered');
+  const other = await page(otherOrigin + '/');
+  await new Promise((done) => setTimeout(done, 500));
+  const otherTab = (await evaluate(popup, 'chrome.tabs.query({})')).find((item) => item.url === otherOrigin + '/');
+  const otherActivated = await evaluate(popup, `chrome.runtime.sendMessage({type:'ACTIVATE_SITE',tabId:${otherTab.id}})`);
+  const otherScripts = (await evaluate(popup, 'chrome.scripting.getRegisteredContentScripts()')).flatMap((script) => script.js);
+  const picked = await evaluate(popup, `chrome.runtime.sendMessage({type:'START_EDIT',tabId:${otherTab.id}})`);
+  const editText = async (selector, text) => {
+    await evaluate(popup, `chrome.runtime.sendMessage({type:'START_EDIT',tabId:${otherTab.id}})`);
+    await evaluate(other, `(async () => {
+      const target = document.querySelector('${selector}');
+      target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, composed: true }));
+      target.click();
+      await new Promise((done) => setTimeout(done, 100));
+      const shadow = document.querySelector('[data-tamplebanana-root]').shadowRoot;
+      shadow.querySelector('#value').value = '${text}';
+      shadow.querySelector('#apply').click();
+      await new Promise((done) => setTimeout(done, 300));
+    })()`);
+  };
+  const longText = 'Đoạn văn đã sửa cũng dài nhiều dòng, và phải xuống dòng trong đúng cột hẹp của đoạn gốc.';
+  await editText('#sample', 'Chữ nháp');
+  await editText('#sample', 'Chữ mới'); // editing an edited text keeps the page's own text as the original
+  await editText('#long', longText);
+  await editText('#parts', 'Hết hàng');
+  await editText('#mixed a', 'bảng giá cũ'); // then the whole paragraph, which takes that edit over
+  await editText('#mixed', 'Hãy xem bảng giá 2027 và quà tặng lớn: trong năm.\\nLiên hệ cửa hàng ngay.');
+  const mixedHtml = '<p id="mixed">Hãy xem <a href="#x">bảng giá 2027</a> và <strong>quà tặng lớn</strong>: trong năm.<br>Liên hệ <em>cửa hàng</em> ngay.</p>';
+  // A bar whose text the page changes while scrolling: each text has its own edit, and other texts are left alone.
+  const pin = (text) => evaluate(other, `(async () => { document.querySelector('#pinned span').firstChild.nodeValue = '${text}'; await new Promise((done) => setTimeout(done, 250)); return document.querySelector('#pinned').textContent; })()`);
+  await editText('#pinned span', 'Phần A');
+  const pinned = [await pin('Mục 2')];
+  await editText('#pinned span', 'Phần B');
+  pinned.push(await pin('Mục 3'), await pin('Mục 1'), await pin('Mục 2'));
+  await evaluate(popup, `chrome.runtime.sendMessage({type:'START_EDIT',tabId:${otherTab.id}})`);
+  const refused = await evaluate(other, `(async () => { const blocks = document.querySelector('#blocks'); blocks.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, composed: true })); blocks.click();
+    await new Promise((done) => setTimeout(done, 100)); const shadow = document.querySelector('[data-tamplebanana-root]').shadowRoot; shadow.querySelector('#apply').click();
+    await new Promise((done) => setTimeout(done, 200)); const error = shadow.querySelector('#error').textContent; shadow.querySelector('#cancel').click(); return error; })()`);
+  await call('Page.reload', {}, other);
+  await new Promise((done) => setTimeout(done, 800));
+  const otherShown = await evaluate(other, `document.querySelector('#sample').textContent`);
+  if (!otherActivated?.ok || !picked?.ok || otherShown !== 'Chữ mới' || !otherScripts.includes('modules/text-editor/content/content.js') || otherScripts.some((file) => /messenger|zalo|ads/.test(file))) {
+    throw Error('Text editing on another website failed: ' + JSON.stringify({ otherActivated, picked, otherShown, otherScripts }));
+  }
+  console.log('Another website (http): text is edited and restored after reload, with only the text scripts on the page');
+  // The replacement is the page's own text, so it scrolls, wraps, hides and re-renders with the page.
+  const flow = await evaluate(other, `(async () => {
+    const wait = () => new Promise((done) => setTimeout(done, 150));
+    const $ = (id) => document.querySelector(id);
+    const rect = (id) => { const range = document.createRange(); range.selectNodeContents($(id)); return range.getBoundingClientRect(); };
+    const result = { layers: document.querySelectorAll('[data-tamplebanana-root]').length, long: $('#long').textContent, parts: $('#parts').textContent,
+      mixed: $('#mixed').outerHTML, lines: rect('#long').height > 30, inColumn: rect('#long').width <= 300 };
+    $('#sample').firstChild.nodeValue = 'Hành động'; await wait();
+    result.redrawn = $('#sample').textContent;
+    $('#mixed a').firstChild.nodeValue = 'bảng giá mới'; await wait();
+    result.mixedRedrawn = $('#mixed').outerHTML;
+    const copy = $('#long').cloneNode(); copy.textContent = 'Đoạn văn gốc dài nhiều dòng, xuống dòng trong một cột hẹp.'; $('#long').replaceWith(copy); await wait();
+    result.replaced = $('#long').textContent;
+    // A page that always puts its own text back must not hang the tab.
+    new MutationObserver(() => { if ($('#sample').textContent !== 'Hành động') $('#sample').textContent = 'Hành động'; }).observe($('#sample'), { childList: true, characterData: true, subtree: true });
+    $('#sample').firstChild.nodeValue = 'Hành động'; await wait();
+    return result;
+  })()`);
+  const rules = await evaluate(popup, `chrome.storage.local.get('tamplebanana.rules.v1').then((v) => v['tamplebanana.rules.v1'].filter((rule) => rule.pageKey.startsWith('${otherOrigin}')).map((rule) => rule.originalText + '>' + rule.text))`);
+  await evaluate(popup, `chrome.storage.local.set({ 'tamplebanana.rules.v1': [] })`);
+  await new Promise((done) => setTimeout(done, 300));
+  const undone = await evaluate(other, `[document.querySelector('#parts').textContent, document.querySelector('#parts').childNodes.length, document.querySelector('#long').textContent, document.querySelector('#pinned').textContent].join('|')`);
+  const mixedAfter = await evaluate(other, `document.querySelector('#mixed').innerHTML`);
+  if (flow.layers || flow.long !== longText || flow.parts !== 'Hết hàng' || !flow.lines || !flow.inColumn || flow.redrawn !== 'Chữ mới' || flow.replaced !== longText
+    || rules.length !== 6 || rules[0] !== 'Hành động>Chữ mới' || undone !== 'Còn 5 sản phẩm|3|Đoạn văn gốc dài nhiều dòng, xuống dòng trong một cột hẹp.|Mục 1'
+    || flow.mixed !== mixedHtml || flow.mixedRedrawn !== mixedHtml || mixedAfter !== 'Xem <a href="#x">bảng giá mới</a> và\n    <strong>quà tặng</strong>: trong tháng.<br>Liên hệ <em>cửa hàng</em> nhé.' || pinned.join() !== 'Mục 2,Mục 3,Phần A,Phần B' || !refused) {
+    throw Error('Edited text does not follow the page: ' + JSON.stringify({ flow, rules, undone, mixedAfter, pinned, refused }, null, 1));
+  }
+  console.log('Edited text follows the page: wraps, keeps links and bold, leaves other texts of a changing bar alone, and removing the edit brings the original back');
+  await evaluate(popup, `BananaSites.revoke(BananaSites.siteForUrl('${otherOrigin}'), false).then(() => chrome.storage.local.remove(['tamplebanana.rules.v1', 'banana.appliedEdits.v1']))`);
   const ads = await page(adsOrigin + '/adsmanager/manage/campaigns?act=fixture');
   await new Promise((done) => setTimeout(done, 500));
   const adsTab = (await evaluate(popup, 'chrome.tabs.query({})')).find((item) => item.url?.startsWith(adsOrigin + '/adsmanager/'));
@@ -410,6 +548,20 @@ try {
   if (!activated?.ok) throw Error('Ads site activation failed');
   const scan = await evaluate(popup, `chrome.tabs.sendMessage(${adsTab.id},{type:'SCAN_FB_ADS_CAMPAIGNS'})`);
   if (!scan?.ok || scan.detectedColumns.length !== 7 || scan.campaigns[0]?.values.amountSpent !== '36') throw Error('Ads scan failed');
+  // Renaming a column and a campaign with Edit page text must not blind the scan.
+  const adsPage = adsOrigin + '/adsmanager/manage/campaigns?act=fixture';
+  const renames = [['[role=columnheader]:nth-of-type(5)', 'Số tiền đã chi tiêu', 'Tiền', 'span'], ['[role=gridcell]:nth-of-type(1)', 'Sample campaign', 'Tên khác', 'span']]
+    .map(([selector, originalText, text, tagName]) => ({ id: selector, pageKey: adsPage, selector, originalText, text, tagName }));
+  await evaluate(popup, `chrome.storage.local.set({ 'tamplebanana.rules.v1': ${JSON.stringify(renames)} })`);
+  await new Promise((done) => setTimeout(done, 300));
+  const renamed = await evaluate(ads, `document.querySelector('[role=grid]').textContent`);
+  const rescan = await evaluate(popup, `chrome.tabs.sendMessage(${adsTab.id},{type:'SCAN_FB_ADS_CAMPAIGNS'})`);
+  if (!renamed.includes('Tiền') || renamed.includes('Số tiền đã chi tiêu') || !renamed.includes('Tên khác') || JSON.stringify(rescan) !== JSON.stringify(scan)) {
+    throw Error('Ads scan after renaming failed: ' + JSON.stringify({ renamed, rescan }));
+  }
+  await evaluate(popup, `chrome.storage.local.remove('tamplebanana.rules.v1')`);
+  await new Promise((done) => setTimeout(done, 300));
+  console.log('Ads scan still reads a table whose column and campaign were renamed with Edit page text');
   const campaign = scan.campaigns[0];
   const override = { key: campaign.key, accountId: campaign.accountId, originalCampaignName: campaign.originalCampaignName,
     originalValues: campaign.originalValues, values: { ...campaign.values, amountSpent: '99' } };
@@ -439,6 +591,11 @@ try {
   if (!messengerTab) throw Error('Messenger fixture missing');
   await evaluate(popup, `chrome.runtime.sendMessage({type:'ACTIVATE_SITE',tabId:${messengerTab.id}})`);
   await evaluate(popup, `BananaMessengerSettings.save({ accountName: 'Test Shop', apiBase: ${JSON.stringify(crmApi + '/')}, token: 'verify-token' })`);
+  // Names changed with Edit page text must reach neither the profile check nor the CRM.
+  const fakeNames = [['Khách A', 'Tên giả'], ['Test Shop', 'Another Shop']].map(([originalText, text]) => ({ id: originalText, pageKey: adsOrigin + '/messages/t/', originalText, text, everywhere: true }));
+  await evaluate(popup, `chrome.storage.local.set({ 'tamplebanana.rules.v1': ${JSON.stringify(fakeNames)} })`);
+  await new Promise((done) => setTimeout(done, 300));
+  if (!await evaluate(messenger, `document.body.textContent.includes('Tên giả')`)) throw Error('Messenger name was not changed on the page');
   const mismatch = await evaluate(popup, `chrome.tabs.sendMessage(${messengerTab.id},{type:'SCAN_MESSENGER',accountName:'Another Shop'})`);
   if (mismatch?.error !== 'account-mismatch') throw Error('Messenger profile check failed: ' + JSON.stringify(mismatch));
   const messengerScan = await evaluate(popup, `chrome.tabs.sendMessage(${messengerTab.id},{type:'SCAN_MESSENGER',accountName:'Test Shop',maxContacts:2})`);
@@ -449,6 +606,7 @@ try {
     || Math.abs(Date.now() - 35 * 864e5 - Date.parse(first.last_message_at)) > 60000) {
     throw Error('Messenger sync failed: ' + JSON.stringify({ messengerScan, posted }));
   }
+  await evaluate(popup, `chrome.storage.local.remove('tamplebanana.rules.v1')`);
   console.log('Messenger: profile checked, 2 conversations synced to the CRM with last-message time');
   await call('Page.reload', {}, popup);
   await new Promise((done) => setTimeout(done, 600));
@@ -1285,7 +1443,7 @@ try {
   socket?.close();
   browser.kill();
   adsServer.close();
-  crmServer.close();
+  crmServer.close(); otherSite.close();
   browser.on('exit', () => rmSync(profile, { recursive: true, force: true }));
   rmSync(build, { recursive: true, force: true });
   rmSync(certDir, { recursive: true, force: true });

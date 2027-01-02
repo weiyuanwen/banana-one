@@ -1,8 +1,11 @@
 (() => {
   let host;
 
+  // Ids made up anew on every load (Facebook's root, React's useId) would lose the place after a reload.
+  const isStable = (id) => id && !/^(mount_|:|_r_)/.test(id);
+
   function describeTarget(element) {
-    if (element.id) {
+    if (isStable(element.id)) {
       const selector = "#" + CSS.escape(element.id);
       if (document.querySelectorAll(selector).length === 1) return { selector };
     }
@@ -15,7 +18,7 @@
     let current = element;
     while (current && current !== document.documentElement) {
       let part = current.tagName.toLowerCase();
-      if (current.id) {
+      if (isStable(current.id)) {
         parts.unshift("#" + CSS.escape(current.id));
         break;
       }
@@ -28,6 +31,14 @@
     }
     const selector = parts.join(" > ");
     return document.querySelectorAll(selector).length === 1 ? { selector } : null;
+  }
+
+  // A person's or page's name on Facebook: the title, or a link straight to a profile, has exactly this text.
+  const PROFILE_PATH = /^\/(?!(photo|watch|reel|permalink\.php|story\.php|hashtag)\b)([^/]+|people\/[^/]+\/\d+|groups\/[^/]+\/user\/\d+)\/?$/;
+  function isFacebookName(text) {
+    if (!/(^|\.)facebook\.com$/i.test(location.hostname) || !/^\p{L}/u.test(text)) return false;
+    return [...document.querySelectorAll("h1, a[href]")].some((element) => (element.tagName === "H1" || PROFILE_PATH.test(element.pathname))
+      && TampleOverlay.originalText(TampleOverlay.textElement(element) || element) === text);
   }
 
   function close() {
@@ -60,9 +71,9 @@
 
   function open(element) {
     close();
-    element = TampleOverlay.textElement(element) || element;
+    // A link inside a paragraph that was edited as a whole is part of that edit.
+    element = TampleOverlay.owner(element)?.element || TampleOverlay.textElement(element) || element;
     const target = describeTarget(element);
-    const originalText = element.textContent.trim();
     host = document.createElement("div");
     host.dataset.tamplebananaRoot = "true";
     const shadow = host.attachShadow({ mode: "open" });
@@ -121,7 +132,7 @@
     shadow.querySelector(".site").textContent = location.hostname;
     document.documentElement.append(host);
     const input = shadow.querySelector("#value");
-    input.value = TampleOverlay.valueFor(element);
+    input.value = TampleOverlay.textOf(element);
     shadow.querySelector("#cancel").addEventListener("click", close);
     shadow.querySelector("#apply").addEventListener("click", async () => {
       if (!target) {
@@ -130,16 +141,30 @@
       }
       const text = input.value;
       const pageKey = TampleRules.pageKeyFromUrl(location.href);
-      const id = pageKey + "::" + target.selector;
-      if (!TampleOverlay.canApply(element, id)) {
+      let id = TampleOverlay.owner(element)?.id ?? pageKey + "::" + target.selector; // an edited text keeps its rule
+      if (!TampleOverlay.textElement(element)) {
         shadow.querySelector("#error").textContent = BananaI18n.t("basic.errSingle");
         return;
       }
       try {
+        const rules = await TampleRules.getRulesForPage(pageKey);
+        let saved = rules.find((item) => item.id === id);
+        // After an update of the extension, the page can still show a replacement this script did not put there.
+        const source = TampleOverlay.originalText(element);
+        const originalText = saved && source === saved.text ? saved.originalText : source;
+        // The page shows several texts in this place, one at a time: each has its own edit.
+        if (saved?.originalText && TampleOverlay.bare(saved.originalText) !== TampleOverlay.bare(originalText)) {
+          id = pageKey + "::" + target.selector + "::" + originalText;
+          saved = rules.find((item) => item.id === id);
+        }
+        // A name stands in many places that move while scrolling: one edit covers them all.
+        const everywhere = isFacebookName(originalText);
+        if (everywhere) id = pageKey + "::name::" + originalText;
         const rule = {
             id,
+            ...(everywhere && { everywhere }),
             pageKey,
-            selector: target.selector,
+            selector: saved?.selector || target.selector,
             tagName: element.tagName.toLowerCase(),
             role: element.getAttribute("role") || "",
             originalText,
@@ -149,7 +174,14 @@
         const response = await chrome.runtime.sendMessage({ type: "SAVE_RULE", rule });
         if (response?.error === "edit-limit") { showLimit(); return; }
         if (!response?.ok) throw new Error("Storage failed");
-        if (!TampleOverlay.apply(element, rule)) {
+        const covered = everywhere // this edit covers them now
+          ? rules.filter((item) => item.id !== id && TampleOverlay.bare(item.originalText || "") === TampleOverlay.bare(originalText)).map((item) => item.id)
+          : TampleOverlay.insideIds(element);
+        for (const other of covered) {
+          await TampleRules.removeRule(other);
+          TampleOverlay.remove(other);
+        }
+        if (!(everywhere ? TampleOverlay.spread([rule], [document.documentElement]) : TampleOverlay.apply(element, rule))) {
           shadow.querySelector("#error").textContent = BananaI18n.t("basic.errSingle");
           return;
         }

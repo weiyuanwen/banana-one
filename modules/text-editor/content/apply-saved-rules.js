@@ -1,22 +1,29 @@
 (() => {
   let pageKey;
   let rules = [];
+  let names = []; // rules for a name, shown wherever the page has it
   let generation = 0;
   let loadingKey;
   let retryTimer;
+  let searchedAt = 0;
 
   function applyCached(search = true) {
     if (!BananaSiteAccess.isAllowed()) return;
     TampleOverlay.retain(new Set(rules.map((rule) => rule.id)));
+    // Searching the whole page costs time: at once when something changes, then at most every 120 ms.
+    search ||= Date.now() - searchedAt > 120;
+    let searched = false;
     for (const rule of rules) {
       let target = TampleOverlay.resolve(rule);
-      if (!target && search) target = TampleRules.resolveTarget(rule);
+      if (!target) target = TampleRules.resolveTarget(rule, search);
+      if (!target && search) searched = true;
       if (!target && !search && !retryTimer) {
         retryTimer = setTimeout(() => { retryTimer = undefined; applyCached(); }, 120);
       }
       if (!target || target.closest("[data-tamplebanana-root]")) continue;
       TampleOverlay.apply(target, rule);
     }
+    if (searched) searchedAt = Date.now();
   }
 
   async function applyRulesForCurrentPage() {
@@ -30,8 +37,11 @@
     finally { if (request === generation) loadingKey = undefined; }
     if (request !== generation || !BananaSiteAccess.isAllowed() || key !== TampleRules.pageKeyFromUrl(location.href)) return;
     pageKey = key;
-    rules = loaded;
+    rules = loaded.filter((rule) => !rule.everywhere);
+    const hadNames = names.length;
+    names = loaded.filter((rule) => rule.everywhere);
     applyCached();
+    if (names.length || hadNames) TampleOverlay.spread(names, [document.documentElement]);
   }
 
   const observer = new MutationObserver((records) => {
@@ -44,10 +54,10 @@
     // Mutation observers run before painting. Keep the replacement in place when
     // a framework replaces the underlying text node or element.
     applyCached(false);
+    if (names.length) TampleOverlay.spread(names, records.flatMap((record) => record.type === "characterData" ? [record.target] : [...record.addedNodes]));
   });
   observer.observe(document.documentElement, {
-    childList: true, characterData: true, subtree: true, attributes: true,
-    attributeFilter: ["data-banana-render", "data-banana-value"]
+    childList: true, characterData: true, subtree: true
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -60,7 +70,9 @@
     loadingKey = undefined;
     pageKey = undefined;
     rules = [];
+    names = [];
     TampleOverlay.retain(new Set());
+    TampleOverlay.spread([], [document.documentElement]);
   });
   window.addEventListener("popstate", () => void applyRulesForCurrentPage());
   window.addEventListener("hashchange", () => void applyRulesForCurrentPage());

@@ -2,14 +2,16 @@
   const KEY = "banana.authorizedSites.v1";
   const FILES = BananaModules.contentFiles();
 
-  // Single purpose: Facebook, Zalo and TikTok Ads only. Keep in sync with optional_host_permissions in manifest.json.
-  const ALLOWED_HOST = /(^|\.)(facebook\.com|zalo\.me)$|^ads\.tiktok\.com$/i;
+  // Edit page text works on any website the user allows; the sales and ads scripts only go to these.
+  const PLATFORM_HOST = /(^|\.)(facebook\.com|zalo\.me)$|^ads\.tiktok\.com$/i;
+  const WEB_STORE = /^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)(\/|$)/i; // Chrome lets no extension in
+  const filesFor = (site) => BananaModules.contentFiles(site.platform);
 
   function siteForUrl(value) {
     try {
       const url = new URL(value);
-      if (url.protocol !== "https:" || !ALLOWED_HOST.test(url.hostname)) return null;
-      return { origin: url.origin, pattern: `${url.origin}/*` };
+      if (!/^https?:$/.test(url.protocol) || WEB_STORE.test(url.href)) return null;
+      return { origin: url.origin, pattern: `${url.origin}/*`, platform: url.protocol === "https:" && PLATFORM_HOST.test(url.hostname) };
     } catch { return null; }
   }
 
@@ -31,10 +33,11 @@
     const id = await scriptId(site);
     const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
     const definition = {
-      id, matches: [site.pattern], js: FILES, runAt: "document_idle", persistAcrossSessions: true
+      id, matches: [site.pattern], js: filesFor(site), persistAcrossSessions: true,
+      runAt: "document_start" // saved text has to be in place before the page is first painted
     };
     if (!existing.length) await chrome.scripting.registerContentScripts([definition]);
-    else if (JSON.stringify(existing[0].js) !== JSON.stringify(FILES)) await chrome.scripting.updateContentScripts([definition]);
+    else if (existing[0].runAt !== definition.runAt || JSON.stringify(existing[0].js) !== JSON.stringify(definition.js)) await chrome.scripting.updateContentScripts([definition]);
   }
 
   async function authorize(site) {
@@ -56,10 +59,10 @@
       const site = siteForUrl(origin);
       if (await contains(site)) await register(site);
       else if (site) await revoke(site, false);
-      // Sites authorised before the site restriction: drop the record, script and host access.
+      // Not a website Chrome lets us into: drop the record, script and host access.
       else await revoke({ origin, pattern: origin + "/*" }).catch(() => {});
     }
   }
 
-  globalThis.BananaSites = { KEY, FILES, siteForUrl, list, contains, authorize, revoke, reconcile };
+  globalThis.BananaSites = { KEY, FILES, filesFor, siteForUrl, list, contains, authorize, revoke, reconcile };
 })();

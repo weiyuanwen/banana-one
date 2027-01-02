@@ -17,7 +17,7 @@ async function activateSite(tabId) {
   const site = BananaSites.siteForUrl(tab.url);
   await BananaSites.authorize(site);
   const ping = await chrome.tabs.sendMessage(tabId, { type: "BANANA_PING" }).catch(() => null);
-  if (!ping?.ok) await chrome.scripting.executeScript({ target: { tabId }, files: BananaSites.FILES });
+  if (!ping?.ok) await chrome.scripting.executeScript({ target: { tabId }, files: BananaSites.filesFor(site) });
   return { ok: true };
 }
 

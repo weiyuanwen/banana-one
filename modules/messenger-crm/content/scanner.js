@@ -21,7 +21,7 @@
       try { if (normalize(JSON.parse(match[1]).NAME) === expected) return true; } catch {}
     }
     const labels = [...document.querySelectorAll('span[dir="auto"],[aria-label],[title]')];
-    return labels.some((element) => visible(element) && [element.textContent, element.getAttribute("aria-label"), element.getAttribute("title")]
+    return labels.some((element) => visible(element) && [TampleOverlay.pageText(element), element.getAttribute("aria-label"), element.getAttribute("title")]
       .some((value) => normalize(value) === expected));
   }
 
@@ -53,7 +53,7 @@
       .find((value) => /^(Lựa chọn khác cho|More options for|Options for)\s+/i.test(value));
     if (ariaLabel) return ariaLabel.replace(/^(Lựa chọn khác cho|More options for|Options for)\s+/i, "").trim();
     return [...anchor.querySelectorAll('span[dir="auto"]')]
-      .map((element) => element.textContent.trim())
+      .map((element) => TampleOverlay.pageText(element).trim())
       .find((value) => value && !/^(Bạn:|You:|Sent:|Đã gửi:)/i.test(value) && value !== "·") || "";
   }
 

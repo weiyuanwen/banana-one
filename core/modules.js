@@ -5,6 +5,7 @@
   const MODULES = [
     {
       id: "text-editor",
+      anySite: true, // the other modules only run on Facebook, Zalo and TikTok Ads
       content: [
         "modules/text-editor/i18n.js",
         "modules/text-editor/storage/rules.js",
@@ -33,5 +34,5 @@
     }
   ];
 
-  globalThis.BananaModules = { MODULES, contentFiles: () => [...CORE_CONTENT, ...MODULES.flatMap((module) => module.content)] };
+  globalThis.BananaModules = { MODULES, contentFiles: (platform = true) => [...CORE_CONTENT, ...MODULES.filter((module) => platform || module.anySite).flatMap((module) => module.content)] };
 })();

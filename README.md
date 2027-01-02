@@ -21,7 +21,7 @@ The popup shows the active site and the number of saved edits for that page. Use
 
 Applying an edited saved replacement updates the current page immediately when the target still matches uniquely. The updated value is stored for the next reload as well.
 
-Open the popup on a Facebook, Zalo or TikTok Ads page and choose **Allow this site** above the feature menu to grant access to the current website (Facebook, Zalo and ads.tiktok.com only). Banana registers its scripts only for sites you authorize. Once allowed, the section is hidden and the site stays allowed; to revoke it, remove the site under Banana One → Details → Site access in `chrome://extensions`. Existing saved edits remain in local storage until removed.
+Open the popup on any website (http or https) and choose **Allow this site** above the feature menu to grant access to the current website. Only the Edit page text scripts run outside Facebook, Zalo and ads.tiktok.com. Banana registers its scripts only for sites you authorize. Once allowed, the section is hidden and the site stays allowed; to revoke it, remove the site under Banana One → Details → Site access in `chrome://extensions`. Existing saved edits remain in local storage until removed.
 
 The Facebook Ads tab changes only local browser display. It does not update Meta campaigns, budgets or account data.
 
@@ -59,7 +59,7 @@ Edit page text, Facebook Ads and TikTok Ads share a limit of 30 successful Apply
 
 Plain scripts with no build step. Each feature lives in its own folder and shares code through `globalThis` namespaces.
 
-- `core/`: shared code: the message router (`BananaRouter`), the content-script registry (`core/modules.js`, the single place that lists each module's page scripts in load order), site access limited to Facebook, Zalo and TikTok Ads (`BananaSites`), the edit limit, and the language engine (`core/i18n.js`).
+- `core/`: shared code: the message router (`BananaRouter`), the content-script registry (`core/modules.js`, the single place that lists each module's page scripts in load order), site access per website the user allows (`BananaSites`; modules without `anySite` only load on Facebook, Zalo and TikTok Ads), the edit limit, and the language engine (`core/i18n.js`).
 - `modules/text-editor/`, `modules/fb-ads/`, `modules/tiktok-ads/`, `modules/messenger-crm/`, `modules/zalo-crm/` (no `background.js`): each has `background.js` (its message handlers), `popup-panel.js` (its view in the popup), and its page scripts under `content/`. Messenger Sales also has `services/` (settings and the CRM API client) and `dashboard/`.
 - Language: English (default) or Vietnamese, switched with **VI | EN** at the top right of the popup or the dashboard; the choice applies everywhere, including the in-page editor. `core/i18n.js` holds the engine and shared strings; each module keeps its own strings in `modules/<name>/i18n.js`. Markup uses `data-i18n="key"` (plus `data-i18n-placeholder`, `-aria-label`, `-title`); code calls `BananaI18n.t("key", { name })`.
 - `popup/`: shell only: the feature menu (choose a feature to open it, **‹ Back** or Escape to return), site access.
@@ -76,4 +76,8 @@ For an isolated Chrome check, run `node scripts/verify-chrome.mjs`. Set `CHROME_
 
 Rules are stored in chrome.storage.local and scoped to the current URL, including its query parameters (parameter order is normalized) and excluding its fragment. If a page changes its structure and a saved target no longer identifies exactly one element, the extension skips that rule. Remove the stale rule and select the updated element again.
 
-The extension runs only on Facebook, Zalo and TikTok Ads pages over HTTPS.
+A replacement is written into the page's own text nodes, so it scrolls and wraps with the page. A paragraph with links or bold text is edited as one text: words that stay keep their link or bold, and new words take the place of the ones they replace. A replacement shows only while the page has the original text in that place; when the page puts other text there (a pinned table of contents, a live figure), that text is left alone and can have its own edit.
+
+On Facebook, editing a person's or page's name (a title, or the text of a link to a profile) changes every place on that page that shows exactly this name, including posts that load later. Messenger Sales, Zalo Sales and Facebook Ads always read the page's own text, never an edit.
+
+Edit page text runs on any http or https website the user allows, except the Chrome Web Store. Everything else runs only on Facebook, Zalo and TikTok Ads over HTTPS.

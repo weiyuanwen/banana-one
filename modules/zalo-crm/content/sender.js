@@ -36,9 +36,9 @@
 
   function findResult(phone) {
     const row = [...document.querySelectorAll('[id^="friend-item-"]')].find((item) => visible(item) &&
-      [...item.querySelectorAll(".txt-highlight")].some((element) => digits(element.textContent) === digits(phone)));
+      [...item.querySelectorAll(".txt-highlight")].some((element) => digits(TampleOverlay.pageText(element)) === digits(phone)));
     const uid = row?.id.slice("friend-item-".length);
-    return uid ? { row, uid, name: clean(row.querySelector(".conv-item-title__name")?.textContent), avatar: row.querySelector("img[data-ava-uid]")?.src || "" } : null;
+    return uid ? { row, uid, name: clean(TampleOverlay.pageText(row.querySelector(".conv-item-title__name") || row)), avatar: row.querySelector("img[data-ava-uid]")?.src || "" } : null;
   }
   const notFoundNotice = () => [...document.querySelectorAll('[data-translate-inner="STR_UNVALID_SEARCH_NUM_PHONE"]')].find(visible)
     || notices().find((text) => /chưa đăng ký tài khoản|không cho phép tìm kiếm/i.test(text));

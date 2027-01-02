@@ -36,7 +36,7 @@
   }
 
   function headerText(cell) {
-    return cell.innerText || cell.getAttribute("aria-label") || cell.textContent || "";
+    return TampleOverlay.sourceText(cell) || cell.innerText || cell.getAttribute("aria-label") || cell.textContent || "";
   }
 
   function headerMapping(cells) {
@@ -65,7 +65,7 @@
   }
 
   function displayText(cell) {
-    return String(cell?.innerText || cell?.textContent || "").replace(/\s+/g, " ").trim();
+    return String((cell && TampleOverlay.sourceText(cell)) || cell?.innerText || cell?.textContent || "").replace(/\s+/g, " ").trim();
   }
 
   function campaignIdFromRow(row) {
