@@ -45,6 +45,21 @@
     return false;
   }
 
+  // One page per channel, wherever the second comes from (this schedule, "Restore pages", a bookmark): the first holds a lock
+  // for as long as it is open, and a later one closes itself. So a page that is sending is never the one that closes.
+  const own = Object.entries(PAGES).find(([, page]) => location.pathname === "/" + page);
+  const onlyPage = own && new Promise((resolve) => {
+    // Waits a little: after a reload, the page's own old lock can take a moment to go.
+    navigator.locks.request("banana.page." + own[0], { signal: AbortSignal.timeout(2000) }, () => { resolve(true); return new Promise(() => {}); })
+      .catch(() => { resolve(false); void closeExtra(); });
+  });
+  async function closeExtra() {
+    const tab = await chrome.tabs.getCurrent();
+    const other = (await chrome.tabs.query({ url: chrome.runtime.getURL(own[1]) })).find(({ id }) => id !== tab.id);
+    if (tab.active && other) await chrome.tabs.update(other.id, { active: true });
+    await chrome.tabs.remove(tab.id);
+  }
+
   // ---- Service worker ----
   // One at a time: two checks at once would both find no page and open two.
   const tick = () => navigator.locks.request("banana.scheduleTick", runTick);
@@ -87,7 +102,7 @@
 
   // ---- The form on both pages ----
   // compose(): what to save, or nothing after telling the user what is missing. run(options): true when the day's sending is over.
-  function bind({ name, compose, run, describe }) {
+  async function bind({ name, compose, run, describe }) {
     const { t } = BananaI18n;
     const $ = (id) => document.getElementById("schedule-" + id);
     const say = (message, kind = "") => {
@@ -136,7 +151,7 @@
       say(t("crm.schedule.turnedOff"), "success");
       await render();
     });
-    chrome.runtime.onMessage.addListener((message) => { if (message.type === "SCHEDULE_DUE" && message.name === name) void check(); });
+    chrome.runtime.onMessage.addListener((message) => { if (message.type === "SCHEDULE_DUE" && message.name === name) void onlyPage.then((only) => only && check()); });
     BananaI18n.onChange(() => { say(""); void render(); });
     void get(name).then((schedule) => {
       if (!schedule) return;
@@ -144,7 +159,7 @@
       Object.assign($("end"), { value: schedule.end });
       $("form").open = true;
     });
-    return check();
+    return await onlyPage && check();
   }
 
   globalThis.BananaSchedule = { ALARM, dueUntil, validTimes, tick, takeTurn, held, hold, release, bind };

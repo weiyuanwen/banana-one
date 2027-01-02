@@ -352,10 +352,18 @@ try {
   await ring();
   await ring();
   check('the alarm opens one page, not two, and none next to an open one', await pages() === 1, await pages());
+  // A second page, as when Chrome brings back yesterday's tabs next to the one the alarm opened.
+  await call('Target.createTarget', { url: `chrome-extension://${extension}/modules/zalo-crm/dashboard/dashboard.html` });
   let doneAgain;
   for (let i = 0; i < 300 && !doneAgain; i++) { await pause(200); doneAgain = await elsewhere(`chrome.storage.local.get('banana.scheduleDone.zalo').then((v) => v['banana.scheduleDone.zalo'])`); }
   check('the alarm opens a closed page and sends only to customers who did not get the message, leaving out an unrecorded send', !!doneAgain && sends.map((s) => s.uid).join() === '55', { doneAgain, sends });
+  await pause(4000);
+  check('a second page closes itself and sends nothing', await pages() === 1 && sends.map((s) => s.uid).join() === '55', { pages: await pages(), sends });
   const next = (await call('Target.getTargets')).targetInfos.find((item) => item.url.includes('zalo-crm/dashboard'));
+  const { sessionId: reloading } = await call('Target.attachToTarget', { targetId: next.targetId, flatten: true });
+  await call('Page.reload', {}, reloading);
+  await pause(4000);
+  check('reloading the only page keeps it open', await pages() === 1, await pages());
   await call('Target.closeTarget', { targetId: otherTarget });
   ({ sessionId } = await call('Target.attachToTarget', { targetId: next.targetId, flatten: true }));
 
